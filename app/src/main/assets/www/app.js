@@ -147,7 +147,15 @@ function loadDb() {
     try {
       db = hydrateDb(JSON.parse(raw));
       if (!(JSON.parse(raw).settings || {}).lang) db.settings.lang = 'he';
-    } catch (e) { db = freshDb(); }
+    } catch (e) {
+      // the saved diary can't be read: a copy is kept aside (the next save would write over it), and the phone's own backup is tried
+      try { localStorage.setItem(STORE_KEY + '.broken', raw); } catch (x) { }
+      db = freshDb();
+      try {
+        const bk = A && A.readAutoBackup ? A.readAutoBackup() : '';
+        if (bk && bk !== raw) db = hydrateDb(JSON.parse(bk));
+      } catch (x) { db = freshDb(); }
+    }
   }
 }
 /** Turns saved or backed-up data into a full, current-format database. */
@@ -308,7 +316,22 @@ function isDarkTheme() {
   if (t === 'light') return false;
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
+/** Text size: the user's choice, or (auto) the phone's own font size setting. Everything grows together. */
+const TEXT_SIZES = [1, 1.15, 1.3, 1.5];
+function textScale() {
+  const v = +db.settings.textSize;
+  if (v >= 1 && v <= 1.6) return v;
+  let sys = 1;
+  try { sys = A && A.fontScale ? +A.fontScale() : 1; } catch (e) { }
+  return Math.min(1.5, Math.max(1, sys || 1));
+}
+function applyTextSize() {
+  const z = textScale();
+  document.documentElement.style.zoom = z === 1 ? '' : String(z);
+  document.documentElement.classList.toggle('big', z >= 1.15); // less room: things that sit side by side are stacked
+}
 async function applyTheme() {
+  applyTextSize();
   const s = db.settings;
   const dark = isDarkTheme();
   document.documentElement.classList.toggle('dark', dark);
@@ -321,7 +344,7 @@ async function applyTheme() {
     const rgb = (a) => `rgb(${a.join(',')})`;
     r.setProperty('--accent-light', rgb(mix(255, 0.3)));
     r.setProperty('--accent-strong', rgb(mix(0, 0.12)));
-    r.setProperty('--accent-text', rgb(dark ? mix(255, 0.45) : mix(0, 0.2)));
+    r.setProperty('--accent-text', rgb(dark ? mix(255, 0.45) : mix(0, 0.32)));
     for (const [name, a] of [['--accent-soft', .14], ['--a18', .18], ['--a38', .38], ['--a62', .62], ['--a22', .22], ['--a12', .12], ['--a08', .08]]) r.setProperty(name, `rgba(${R},${G},${B},${a})`);
   }
   r.setProperty('--blur', (s.blur || 0) + 'px');
@@ -436,7 +459,7 @@ function toast(msg, action) {
   if (action) t.querySelector('button').onclick = () => { t.classList.remove('show'); action.fn(); };
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2200);
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 8000 : 3000); // long enough to read, and to reach "undo"
 }
 window.appToast = (m) => toast(m);
 window.appSaved = (ok) => toast(ok ? tr('הקובץ נשמר', 'File saved') : tr('שמירה נכשלה', 'Saving failed'));
@@ -456,7 +479,11 @@ function render(opts = {}) {
   const sc = $('#screen');
   const keepScroll = opts.keepScroll ? sc.scrollTop : 0;
   const html = { today: viewToday, history: viewHistory, chat: viewChat, stats: viewStats, settings: viewSettings }[S.tab]();
+  // the control that had the focus keeps it after the screen is drawn again (keyboard and screen-reader users don't lose their place)
+  const act = document.activeElement;
+  const fk = act && sc.contains(act) ? focusKey(act) : '';
   sc.innerHTML = html;
+  if (fk) { const el = sc.querySelector(fk); if (el) { try { el.focus({ preventScroll: true }); } catch (e) { } } else if (!sheetStack.length) { try { sc.focus({ preventScroll: true }); } catch (e) { } } }
   sc.dataset.tab = S.tab;
   renderTabs();
   if (opts.anim) { sc.classList.remove('swap'); void sc.offsetWidth; sc.classList.add('swap'); }
@@ -491,7 +518,7 @@ function viewToday() {
   let h = `<section class="topbar">
     <div class="daynav">
       <button class="iconbtn" data-act="prevDay" aria-label="${tr('היום הקודם', 'Previous day')}">${icon(chevPrev())}</button>
-      <button class="datebtn" data-act="pickDate" aria-label="${tr('בחירת תאריך', 'Pick a date')}"><span class="wd">${isToday ? tr('היום · ', 'Today · ') : ''}${wd}</span><span class="dt">${longDate(iso)}</span></button>
+      <button class="datebtn" data-act="pickDate" title="${tr('בחירת תאריך', 'Pick a date')}"><span class="sr">${tr('בחירת תאריך', 'Pick a date')}: </span><span class="wd">${isToday ? tr('היום · ', 'Today · ') : ''}${wd}</span><span class="dt">${longDate(iso)}</span></button>
       <button class="iconbtn" data-act="nextDay" aria-label="${tr('היום הבא', 'Next day')}">${icon(chevNext())}</button>
     </div>
     <div class="badges">
@@ -659,14 +686,14 @@ function viewStats() {
     <div class="card tile"><div class="big">${(mealsTotal / logged.length).toFixed(1)}</div><div class="lbl">${tr('ארוחות ביום בממוצע', 'meals per day (avg)')}</div></div>
     <div class="card tile"><div class="big">${waterDays ? fmtL(water / waterDays) : '–'}<span class="small muted"> ${tr('ל׳', 'L')}</span></div><div class="lbl">${tr(`מים ביום · ${waterHit} ימים ביעד`, `water a day · ${waterHit} ${waterHit === 1 ? 'day' : 'days'} on goal`)}</div></div>
   </div>
-  <section class="card"><h3>${tr('באילו ימים היה…', 'Days that included…')}</h3><div class="stack">`;
+  <section class="card"><h2 class="h3">${tr('באילו ימים היה…', 'Days that included…')}</h2><div class="stack">`;
   const catOrder = Object.keys(FD.CATEGORIES).filter(c => catDays[c]).sort((a, b) => catDays[b] - catDays[a]);
   for (const c of catOrder) {
     const pct = Math.round(catDays[c] / logged.length * 100);
     h += `<div class="barrow"><div class="row between"><span>${catLabel(c)}</span><span class="muted small">${tr(`${catDays[c]} מתוך ${logged.length} ימים`, `${catDays[c]} of ${logged.length} ${logged.length === 1 ? 'day' : 'days'}`)}</span></div><div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }
   h += `</div></section>
-  <section class="card"><h3>${tr('מה אכלת הכי הרבה', 'What you ate most')}</h3><div class="seg" style="margin-bottom:12px">${mealSeg}</div><div class="stack">`;
+  <section class="card"><h2 class="h3">${tr('מה אכלת הכי הרבה', 'What you ate most')}</h2><div class="seg" style="margin-bottom:12px">${mealSeg}</div><div class="stack">`;
   if (!top.length) h += `<div class="muted small">${tr('אין פריטים בארוחה הזאת בתקופה.', 'Nothing logged for this meal in this period.')}</div>`;
   for (const n of top) {
     h += `<div class="barrow"><div class="row between"><span>${esc(n)}</span><span class="muted small">${counts[n]} ${plural(counts[n], 'פעם', 'פעמים', 'time', 'times')}</span></div><div class="bar"><i style="width:${Math.round(counts[n] / maxC * 100)}%"></i></div></div>`;
@@ -688,7 +715,7 @@ function bgThumbs() {
   const cat = S.bgCat;
   let h = '';
   if (cat === 'all' || cat === 'mine') {
-    h += `<label class="bgthumb add" role="button" aria-label="${tr('הוספת רקע מהגלריה', 'Add a background from gallery')}">${icon('image', 26)}<span>${tr('מהגלריה', 'From gallery')}</span><input type="file" accept="image/*" data-on="addBg" class="hidden"></label>`;
+    h += `<label class="bgthumb add" title="${tr('הוספת רקע מהגלריה', 'Add a background from gallery')}">${icon('image', 26)}<span>${tr('מהגלריה', 'From gallery')}</span><input type="file" accept="image/*" data-on="addBg" class="hidden"></label>`;
     customBgIds.forEach((id, i) => {
       const sel = s.bg === 'custom:' + id;
       h += `<button class="bgthumb" style="background-image:url('${bgCache[id]}')" data-act="setBg" data-id="custom:${id}" aria-pressed="${sel}" aria-label="${tr('תמונה', 'Photo')} ${i + 1}">${sel ? `<span class="ck">${icon('check', 16)}</span>` : ''}<span class="nm">${tr('תמונה', 'Photo')} ${i + 1}</span></button>`;
@@ -698,7 +725,7 @@ function bgThumbs() {
     if (cat !== 'all' && b.cat !== cat) continue;
     const style = b.css ? `background:${b.css}` : 'background:var(--page)';
     const sel = s.bg === b.id;
-    h += `<button class="bgthumb" style='${style.replace(/'/g, '&#39;')}' data-act="setBg" data-id="${b.id}" aria-pressed="${sel}" aria-label="${tr('רקע', 'Background')} ${bgName(b)}">${b.fx ? `<span class="fx" data-fx="${b.fx}">${window.Backgrounds.fxHtml(b.fx)}</span><span class="tag">${icon('sparkle', 12)}${tr('מונפש', 'Animated')}</span>` : ''}${sel ? `<span class="ck">${icon('check', 16)}</span>` : ''}<span class="nm">${bgName(b)}</span></button>`;
+    h += `<button class="bgthumb" style='${style.replace(/'/g, '&#39;')}' data-act="setBg" data-id="${b.id}" aria-pressed="${sel}"><span class="sr">${tr('רקע', 'Background')} </span>${b.fx ? `<span class="fx" data-fx="${b.fx}">${window.Backgrounds.fxHtml(b.fx)}</span><span class="tag">${icon('sparkle', 12)}${tr('מונפש', 'Animated')}</span>` : ''}${sel ? `<span class="ck">${icon('check', 16)}</span>` : ''}<span class="nm">${bgName(b)}</span></button>`;
   }
   return h;
 }
@@ -731,6 +758,8 @@ function viewSettings() {
   <section class="card stack">
     <h2 class="row">${icon('palette', 20)}${tr('מראה', 'Appearance')}</h2>
     <div class="seg">${themeSeg}</div>
+    <div class="field"><span>${tr('גודל הטקסט', 'Text size')}</span><div class="seg">${[['', tr('אוטומטי', 'Auto')]].concat(TEXT_SIZES.map(z => [String(z), Math.round(z * 100) + '%'])).map(([v, l]) => `<button data-act="textSize" data-v="${v}" aria-pressed="${String(s.textSize || '') === v}">${l}</button>`).join('')}</div>
+      <span class="small muted">${tr('"אוטומטי" הולך לפי גודל הגופן שהוגדר בטלפון.', '"Auto" follows the font size set on the phone.')}</span></div>
     <div class="field"><span>${tr('צבע ראשי', 'Accent color')}</span><div class="swatches">${ACCENTS.map(c => `<button class="swatch" style="background:${c}" data-act="accent" data-v="${c}" aria-pressed="${s.accent === c}" aria-label="${tr('צבע', 'Color')} ${c}"></button>`).join('')}</div></div>
   </section>
   <section class="card stack">
@@ -756,7 +785,7 @@ function viewSettings() {
     <div class="list">
       <button class="li" data-act="openImport" data-mode="history"><span class="grow"><span class="t">${tr('ייבוא היסטוריה', 'Import history')}</span><br><span class="s">${tr('מדביקים את כל מה שכבר כתבת, או בוחרים קובץ טקסט', 'Paste everything you already wrote, or pick a text file')}</span></span>${icon('upload', 18)}</button>
       <button class="li" data-act="backup"><span class="grow"><span class="t">${tr('שמירת גיבוי', 'Save backup')}</span><br><span class="s">${tr('קובץ JSON עם כל הנתונים', 'A JSON file with all your data')}</span></span>${icon('download', 18)}</button>
-      <label class="li" role="button"><span class="grow"><span class="t">${tr('שחזור מגיבוי', 'Restore from backup')}</span><br><span class="s">${tr('טעינת קובץ גיבוי (מחליף את הנתונים)', 'Load a backup file (replaces your data)')}</span></span>${icon('undo', 18)}<input type="file" class="hidden" data-on="restore"></label>
+      <label class="li"><span class="grow"><span class="t">${tr('שחזור מגיבוי', 'Restore from backup')}</span><br><span class="s">${tr('טעינת קובץ גיבוי (מחליף את הנתונים)', 'Load a backup file (replaces your data)')}</span></span>${icon('undo', 18)}<input type="file" class="hidden" data-on="restore"></label>
       <button class="li" data-act="exportText"><span class="grow"><span class="t">${tr('ייצוא הכל כטקסט', 'Export all as text')}</span><br><span class="s">${tr('באותו פורמט שאתה כותב', 'In the same format you write')}</span></span>${icon('file', 18)}</button>
       <button class="li" data-act="exportCsv"><span class="grow"><span class="t">${tr('ייצוא CSV', 'Export CSV')}</span><br><span class="s">${tr('לאקסל או לדיאטנית', 'For Excel or your dietitian')}</span></span>${icon('download', 18)}</button>
       <button class="li" data-act="wipe"><span class="grow"><span class="t" style="color:var(--bad-text)">${tr('מחיקת כל הנתונים', 'Delete all data')}</span></span>${icon('trash', 18)}</button>
@@ -780,16 +809,47 @@ function openSheet(id, html, opts = {}) {
   wrap.dataset.sheet = id;
   wrap.innerHTML = `<div class="scrim" data-act="closeSheet"></div><div class="sheet ${opts.full ? 'full' : ''}" role="dialog" aria-modal="true" aria-label="${esc(opts.title || '')}"><div class="grab"></div>${html}</div>`;
   $('#sheets').appendChild(wrap);
-  sheetStack.push({ id, el: wrap, onClose: opts.onClose });
+  // the window that opened it gets the focus back when this one closes; everything behind is out of reach meanwhile
+  sheetStack.push({ id, el: wrap, onClose: opts.onClose, from: document.activeElement });
+  sheetInert();
+  const dlg = wrap.querySelector('.sheet');
+  dlg.tabIndex = -1;
+  try { dlg.focus({ preventScroll: true }); } catch (e) { }
   return wrap;
 }
+/** Only the top window (or the app, when none is open) can be reached by the keyboard and by a screen reader. */
+function sheetInert() {
+  const top = topSheet();
+  const app = $('#app');
+  if (app) app.inert = !!top;
+  sheetStack.forEach(s => { s.el.inert = s !== top; });
+}
 function topSheet() { return sheetStack[sheetStack.length - 1]; }
+/** A selector that finds a control again after the screen was drawn anew (by what it does), or ''. */
+function focusKey(el) {
+  if (!el || !el.dataset || el.id === 'screen') return '';
+  if (el.id) return '#' + CSS.escape(el.id);
+  const d = el.dataset, k = d.act ? 'act' : d.on ? 'on' : '';
+  if (!k) return '';
+  let sel = `[data-${k}="${CSS.escape(d[k])}"]`;
+  for (const a of ['id', 'v', 'idx', 'meal', 'date', 'name', 'k', 'd']) if (d[a] != null && a !== k) sel += `[data-${a}="${CSS.escape(d[a])}"]`;
+  return sel;
+}
 function closeSheet() {
   const s = sheetStack.pop();
   if (!s) return false;
   s.el.classList.add('closing');
+  s.el.inert = true;
   setTimeout(() => s.el.remove(), 190);
   if (s.onClose) s.onClose();
+  sheetInert();
+  // back to where the user was (the button may have been drawn again meanwhile: then the same button, by its action)
+  const f = s.from;
+  setTimeout(() => {
+    if (document.activeElement && document.activeElement !== document.body && !s.el.contains(document.activeElement)) return;
+    const el = f && f.isConnected ? f : f && focusKey(f) ? document.querySelector(focusKey(f)) : null;
+    try { (el || (topSheet() ? topSheet().el.querySelector('.sheet') : $('#screen'))).focus({ preventScroll: true }); } catch (e) { }
+  }, 0);
   return true;
 }
 function sheetHead(title, extra = '') {
@@ -894,7 +954,7 @@ function editHtml() {
     <label class="field"><span>${tr('מאכל', 'Food')}</span><input type="text" value="${esc(it.name)}" data-on="eName" list="foodNames" autocomplete="off"></label>
     <datalist id="foodNames">${allFoodNames().slice(0, 400).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="row" style="gap:12px;align-items:flex-end">
-      <div class="field"><span>${tr('כמות', 'Amount')}</span><div class="stepper"><button class="iconbtn plain" data-act="eQty" data-d="-1" aria-label="${tr('פחות', 'Less')}">${icon('minus', 18)}</button><span class="val" id="eQtyVal">${it.qty == null ? '–' : esc(P.fmtQty(it.qty))}</span><button class="iconbtn plain" data-act="eQty" data-d="1" aria-label="${tr('יותר', 'More')}">${icon('plus', 18)}</button><button class="btn" style="min-width:52px;padding:0 10px" data-act="eHalf" aria-label="${tr('הוסף חצי', 'Add a half')}"><span dir="ltr">+½</span></button></div></div>
+      <div class="field"><span>${tr('כמות', 'Amount')}</span><div class="stepper"><button class="iconbtn plain" data-act="eQty" data-d="-1" aria-label="${tr('פחות', 'Less')}">${icon('minus', 18)}</button><span class="val" id="eQtyVal">${it.qty == null ? '–' : esc(P.fmtQty(it.qty))}</span><button class="iconbtn plain" data-act="eQty" data-d="1" aria-label="${tr('יותר', 'More')}">${icon('plus', 18)}</button><button class="btn" style="min-width:52px;padding:0 10px" data-act="eHalf" title="${tr('הוסף חצי', 'Add a half')}"><span dir="ltr">+½</span><span class="sr"> ${tr('הוסף חצי', 'add a half')}</span></button></div></div>
       <label class="field grow"><span>${tr('יחידה', 'Unit')}</span><select data-on="eUnit"><option value="">${tr('ללא', 'None')}</option>${units}</select></label>
     </div>
     <label class="field"><span>${tr('עם (מופרד בפסיקים)', 'With (comma separated)')}</span><input type="text" value="${esc((it.with || []).join(', '))}" data-on="eWith" placeholder="${tr('למשל: גזר, מלפפון', 'e.g. carrot, cucumber')}"></label>
@@ -994,7 +1054,7 @@ function importHtml() {
       : tr('הדבק את כל הרשומות שכתבת. כל יום מתחיל בשורת תאריך (למשל 23/10/2026), וכל ארוחה בכותרת כמו "בוקר:".', 'Paste all your entries. Each day starts with a date line (e.g. 23/10/2026), and each meal with a heading like "Breakfast:".')}</p>
       ${scanBoxHtml()}
       <textarea class="note" rows="10" data-on="impText" placeholder="${tr('23/10/2026 - יום שישי&#10;• בוקר: שלוש פרוסות לחם מלא, חביתה…&#10;• צהריים: …', '23/10/2026 - Friday&#10;• Breakfast: 2 slices of whole wheat bread, omelette…&#10;• Lunch: …')}">${esc(IMP.text)}</textarea>
-      <label class="btn" role="button">${icon('file', 18)}${tr('בחירת קובץ טקסט', 'Choose a text file')}<input type="file" accept="text/plain" class="hidden" data-on="impFile"></label>`;
+      <label class="btn">${icon('file', 18)}${tr('בחירת קובץ טקסט', 'Choose a text file')}<input type="file" accept="text/plain" class="hidden" data-on="impFile"></label>`;
     h += `</div><footer><button class="btn primary big block" data-act="impParse">${tr('ניתוח הטקסט', 'Read the text')}</button></footer>`;
     return h;
   }
@@ -1478,6 +1538,7 @@ const ACT = {
     });
   },
   theme(el) { db.settings.theme = el.dataset.v; save(); applyTheme(); render({ keepScroll: true }); },
+  textSize(el) { db.settings.textSize = el.dataset.v ? +el.dataset.v : ''; save(); applyTextSize(); render({ keepScroll: true }); },
   accent(el) { db.settings.accent = el.dataset.v; save(); applyTheme(); render({ keepScroll: true }); },
   setBg(el) { db.settings.bg = el.dataset.id; db.settings.rotateBg = false; save(); applyTheme(); render({ keepScroll: true }); },
   delBg() {
@@ -1748,6 +1809,8 @@ document.addEventListener('change', (e) => {
   if (el.tagName === 'SELECT' || el.type === 'time') { const fn = ON[el.dataset.on]; if (fn && el.dataset.on !== 'eUnit') fn(el, e); }
 });
 document.addEventListener('keydown', (e) => {
+  // Escape closes the top window, like the back button on the phone
+  if (e.key === 'Escape' && sheetStack.length && !e.defaultPrevented) { e.preventDefault(); closeSheet(); return; }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.on === 'promptVal' && e.target.tagName === 'INPUT') { e.preventDefault(); ACT.promptOk(); }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.dataset && e.target.dataset.on === 'chatText') { e.preventDefault(); aiSend(e.target.value); }
 });
@@ -1848,3 +1911,12 @@ document.addEventListener('visibilitychange', () => {
   reportToday();
   if (A && db.settings.reminder.on) { try { A.setReminder(true, db.settings.reminder.h, db.settings.reminder.m); } catch (e) { } }
 })();
+
+/* ---------------- safety net ---------------- */
+// An unexpected error says so once (instead of a button that silently does nothing); the diary itself is saved after every change.
+let errShown = 0;
+window.addEventListener('error', (e) => {
+  if (!e || !e.message || /ResizeObserver|Script error/i.test(e.message) || Date.now() - errShown < 10000) return;
+  errShown = Date.now();
+  try { toast(tr('משהו השתבש. אם זה חוזר, סגור ופתח את האפליקציה.', 'Something went wrong. If it happens again, close and reopen the app.')); } catch (x) { }
+});

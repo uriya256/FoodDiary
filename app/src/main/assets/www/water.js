@@ -166,14 +166,14 @@ function waterCardHtml(iso) {
     <div class="row between"><h2 class="row">${icon('drop', 20, 'style="color:var(--water)"')}${tr('מים', 'Water')}</h2>
       <button class="iconbtn flat" data-act="openDrinks" aria-label="${tr('עוד אפשרויות שתייה', 'More drink options')}">${icon('dots')}</button></div>
     <div class="water-main">
-      <button class="bottle-btn" data-act="openDrinks" aria-label="${tr('הוספת שתייה', 'Add a drink')}">${bottleSvg(pct, from)}<span class="bcap">${tr('מהיעד היומי', 'of daily goal')}</span></button>
+      <button class="bottle-btn" data-act="openDrinks" title="${tr('הוספת שתייה', 'Add a drink')}"><span class="sr">${tr('הוספת שתייה', 'Add a drink')}: </span>${bottleSvg(pct, from)}<span class="bcap">${tr('מהיעד היומי', 'of daily goal')}</span></button>
       <div class="water-info">
         <div class="wtotal"><b>${fmtL(total)}</b><span> ${tr('ליטר שתית היום', 'L drunk today')}</span></div>
         <div class="wprog" role="img" aria-label="${tr(`${Math.round(pct * 100)}% מהיעד`, `${Math.round(pct * 100)}% of the goal`)}"><i style="width:${Math.min(100, Math.round(pct * 100))}%"></i></div>
         <button class="wgoal-btn" data-act="waterGoal">${tr(`היעד היומי: ${fmtL(w.goalMl)} ליטר`, `Daily goal: ${fmtL(w.goalMl)} L`)}${icon('edit', 13)}</button>
         <div class="wpace ${pace.kind}">${pace.text}</div>
         ${fromMeals ? `<div class="small muted">${tr(`כולל ${fmtAmount(fromMeals)} שנרשמו בארוחות`, `Includes ${fmtAmount(fromMeals)} logged in meals`)}</div>` : ''}
-        <button class="wbottle" data-act="editBottle" data-id="${b.id}" aria-label="${tr('עריכת נפח הבקבוק', 'Edit bottle size')}">${icon('bottle', 15)}<span>${esc(bottleName(b))} · ${fmtAmount(b.ml)}</span>${icon('edit', 14)}</button>
+        <button class="wbottle" data-act="editBottle" data-id="${b.id}" title="${tr('עריכת נפח הבקבוק', 'Edit bottle size')}"><span class="sr">${tr('עריכת נפח הבקבוק', 'Edit bottle size')}: </span>${icon('bottle', 15)}<span>${esc(bottleName(b))} · ${fmtAmount(b.ml)}</span>${icon('edit', 14)}</button>
         <div class="wquick">
           ${q.map(([f, l]) => `<button class="wq" data-act="drink" data-ml="${roundMl(b.ml * f)}"><b>${l}</b><span dir="ltr">+${roundMl(b.ml * f)}</span></button>`).join('')}
           <button class="wq cup" data-act="drink" data-ml="${w.cupMl}">${icon('glass', 18)}<span dir="ltr">+${w.cupMl}</span></button>

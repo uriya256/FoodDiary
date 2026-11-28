@@ -79,6 +79,10 @@ class Bridge(private val act: MainActivity) {
     @JavascriptInterface
     fun photo(mode: String, source: String) = act.photo(mode, source)
 
+    /** The font size the user set on the phone (1.0 = normal), so the app's text follows it. */
+    @JavascriptInterface
+    fun fontScale(): Float = try { act.resources.configuration.fontScale } catch (_: Exception) { 1f }
+
     /** Reads the last nutrition-label photo offline (window.onLabelText). */
     @JavascriptInterface
     fun labelOcr(mode: String) = act.labelOcr(mode)

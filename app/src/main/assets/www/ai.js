@@ -407,7 +407,7 @@ function aiSetupHtml() {
       <li>${tr('הדבק אותו כאן ולחץ "חיבור"', 'Paste it here and tap "Connect"')}</li>
     </ol>
     <div class="row" style="gap:8px"><input class="search grow" type="text" data-on="aiKey" placeholder="AQ.… / AIza…" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr">
-      <button class="btn soft" data-act="aiPasteKey">${icon('paste', 18)}</button></div>
+      <button class="btn soft" data-act="aiPasteKey" aria-label="${tr('הדבקת המפתח מהלוח', 'Paste the key from the clipboard')}" title="${tr('הדבקה', 'Paste')}">${icon('paste', 18)}</button></div>
     <button class="btn primary big block" data-act="aiConnect">${icon('check', 20)}${tr('חיבור', 'Connect')}</button>
     <div class="small muted">${tr('השיחות, הזיכרון והמפתח נשמרים רק בטלפון. ההודעות והיומן נשלחים ל-Google כדי לקבל תשובה, ובגרסה החינמית Google עשויה להשתמש בהם לשיפור המוצרים שלה. המפתח לא נכלל בקובץ הגיבוי.', 'Chats, memory and the key stay on your phone. Messages and your diary are sent to Google to get answers, and on the free tier Google may use them to improve its products. The key is not included in backup files.')}</div>
   </section>`;
