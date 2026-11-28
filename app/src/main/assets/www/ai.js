@@ -451,6 +451,98 @@ function aiGenCfg(model, ti) {
   if (tc) g.thinkingConfig = tc;
   return g;
 }
+/* ---------- a question about a photo (the food on a plate, a nutrition label) ---------- */
+/** For a photo: as little thinking as the model takes (a photo is read in seconds, not a minute),
+ *  and, when asked, a medium image resolution (enough to see food; a label's small print needs the default). */
+function aiFastCfg(model, res) {
+  const g = { maxOutputTokens: 4096 };
+  if (res) g.mediaResolution = res;
+  // a model the chat found doesn't take thinking levels (an older one behind a "latest" name): no thinking budget instead
+  const noLevels = !/lite/.test(model) && ((aiSet().think || {})[model] === 1);
+  if (/^gemini-2\.5/.test(model) || noLevels) g.thinkingConfig = { thinkingBudget: 0 };
+  else if (!/^gemini-[12]\./.test(model)) g.thinkingConfig = { thinkingLevel: 'minimal' };
+  return g;
+}
+/**
+ * Asks Gemini about a photo and wants JSON back.
+ * First the fast settings; if this model doesn't take them (400), the chat's settings; if the answer isn't
+ * what was asked, again without the schema; if Google is busy, at the free limit or too slow, the lighter model.
+ * A network failure is tried again when the app is on screen: after the camera, the phone may hold the app's
+ * network back for a moment. Nothing is sent before the app is back on screen.
+ * o: { b64, prompt, schema, res, parse(text) -> result or null, status(text), done(result), fail(why, code) }
+ */
+function aiPhotoAsk(o) {
+  const s = aiSet(), main = s.model || 'gemini-flash-latest';
+  const lite = s.fallback && s.fallback !== main ? s.fallback : '';
+  const plan = [{ model: main, fast: true, schema: true }, { model: main, fast: false, schema: true }, { model: main, fast: false, schema: false }];
+  if (lite) plan.push({ model: lite, fast: true, schema: true }, { model: lite, fast: false, schema: false });
+  const run = { i: 0, id: null, over: false, net: 0, timers: [], why: '', code: null };
+  const later = (fn, ms) => { run.timers.push(setTimeout(fn, ms)); };
+  const clear = () => { run.timers.forEach(clearTimeout); run.timers = []; };
+  const whenVisible = (fn, ms) => {
+    if (!document.hidden) { later(fn, ms); return; }
+    const v = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', v); if (!run.over) later(fn, Math.max(ms, 700)); };
+    document.addEventListener('visibilitychange', v);
+  };
+  const stop = () => { run.over = true; clear(); };
+  const failAll = () => { if (run.over) return; stop(); o.fail(run.why, run.code); };
+  // the next way to ask that passes the test
+  const next = (ok) => { let j = run.i + 1; while (j < plan.length && !ok(plan[j])) j++; run.i = j; };
+  function attempt() {
+    if (run.over) return;
+    clear();
+    const t = plan[run.i];
+    if (!t) { failAll(); return; }
+    const gc = Object.assign(t.fast ? aiFastCfg(t.model, o.res) : aiGenCfg(t.model, (s.think || {})[t.model] ? 1 : 0), { responseMimeType: 'application/json' });
+    if (t.schema && o.schema) gc.responseSchema = o.schema;
+    const body = { contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: o.b64 } }, { text: o.prompt }] }], generationConfig: gc };
+    let out = '';
+    const id = aiStream(t.model, body, {
+      chunk(x) { out += x; },
+      blocked(fr) { run.why = `${tr('נחסם', 'blocked')} (${fr})`; },
+      truncated() { },
+      done() {
+        if (run.over || run.id !== id) return;
+        clear();
+        const r = out.trim() ? o.parse(out) : null;
+        if (r) { stop(); o.done(r); return; }
+        run.code = 'empty';
+        run.why = out.trim() ? tr('התשובה לא הובנה', "the answer wasn't understood") : tr('לא התקבלה תשובה', 'no answer came back');
+        next(p => !p.schema || p.model !== t.model);
+        attempt();
+      },
+      error(code, body) {
+        if (run.over || run.id !== id) return;
+        clear();
+        run.code = code; run.why = mktGemWhy(code, body);
+        if (code === 401 || code === 403) { failAll(); return; }
+        if (code === 0 || code === -1) {
+          if (run.net < 2) { run.net++; o.status(tr('אין רשת כרגע, מנסה שוב…', 'No network right now, trying again…')); whenVisible(attempt, code === 0 ? 2500 : 1200); return; }
+          failAll(); return;
+        }
+        if (code === 400) { run.i++; attempt(); return; } // settings this model doesn't take: the next way
+        next(p => p.model !== t.model); // busy, the free limit, too slow: the lighter model
+        if (plan[run.i]) o.status(tr('מנסה עם מודל מהיר יותר…', 'Trying a faster model…'));
+        attempt();
+      },
+    });
+    run.id = id;
+    later(() => { if (!run.over && run.id === id) o.status(tr('לוקח לו יותר זמן מהרגיל…', 'This is taking longer than usual…')); }, 15000);
+    // no answer after a long time: the lighter model, if there is one
+    if (plan.slice(run.i + 1).some(p => p.model !== t.model)) {
+      later(() => {
+        if (run.over || run.id !== id) return;
+        aiCancelReq(id);
+        run.code = -3; run.why = mktGemWhy(-3);
+        next(p => p.model !== t.model);
+        o.status(tr('לוקח לו הרבה זמן, עובר למודל מהיר יותר…', 'This is taking long, switching to a faster model…'));
+        attempt();
+      }, 30000);
+    }
+  }
+  whenVisible(attempt, 300);
+  return { cancel() { if (run.over) return; stop(); if (run.id) aiCancelReq(run.id); } };
+}
 function aiErrText(code, detail) {
   if (detail === 'empty') return tr('לא התקבלה תשובה. נסה שוב.', 'No answer came back. Try again.');
   if (code === 429) return tr('הגעת למגבלת השימוש החינמית לרגע. נסה שוב בעוד דקה.', 'You hit the free usage limit for now. Try again in a minute.');

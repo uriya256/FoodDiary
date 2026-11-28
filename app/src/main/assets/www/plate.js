@@ -6,11 +6,17 @@
  * typical values per 100 g, so their calories count too. Loaded after market.js, before app.js.
  * ========================================================================== */
 
-const PLATE = { meal: 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '' };
+const PLATE = { meal: 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '', status: '', ask: null, t0: 0, tick: 0 };
 
 function openPlate(meal) {
   Object.assign(PLATE, { meal: meal || ADD.meal || 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '' });
-  openSheet('plate', plateHtml(), { full: true, title: tr('מה יש בצלחת?', "What's on the plate?") });
+  openSheet('plate', plateHtml(), { full: true, title: tr('מה יש בצלחת?', "What's on the plate?"), onClose: plateStop });
+}
+/** Stops a question that is still on its way (the window closed, or "cancel"). */
+function plateStop() {
+  if (PLATE.ask) { PLATE.ask.cancel(); PLATE.ask = null; }
+  clearInterval(PLATE.tick); PLATE.tick = 0;
+  PLATE.reading = false;
 }
 function plateRefresh() { if (sheetStack.find(s => s.id === 'plate')) replaceSheetBody('plate', plateHtml()); }
 
@@ -19,7 +25,8 @@ function plateHtml() {
   const pic = PLATE.img ? `<img class="plateimg" src="data:image/jpeg;base64,${PLATE.img}" alt="${tr('התמונה של הארוחה', 'The photo of the meal')}">` : '';
   if (PLATE.reading) {
     return head + `<div class="body">${pic}
-      <div class="row" style="gap:10px"><span class="spin"></span><span class="grow">${tr('Gemini מסתכל על הצלחת…', 'Gemini is looking at the plate…')}</span></div></div>`;
+      <div class="row" style="gap:10px"><span class="spin"></span><span class="grow"><span id="plateStat">${esc(PLATE.status || tr('Gemini מסתכל על הצלחת…', 'Gemini is looking at the plate…'))}</span> <span class="muted" id="plateSec" dir="ltr">${plateSecText()}</span></span></div>
+      <button class="btn block" data-act="plateCancel">${icon('x', 18)}${tr('ביטול', 'Cancel')}</button></div>`;
   }
   if (PLATE.step === 'result') return head + plateResultHtml(pic);
   return head + plateStartHtml(pic);
@@ -37,12 +44,12 @@ function plateStartHtml(pic) {
   }
   return `<div class="body">
     ${pic}
-    ${PLATE.err ? `<div class="small warn-t">${esc(PLATE.err)}</div>` : ''}
+    ${PLATE.err ? `<div class="small warn-t">${esc(PLATE.err)}</div>${PLATE.img ? `<button class="btn primary block" data-act="plateRetry">${icon('undo', 18)}${tr('לנסות שוב עם התמונה הזאת', 'Try again with this photo')}</button>` : ''}` : ''}
     ${PLATE.note ? `<div class="small muted">${esc(PLATE.note)}</div>` : ''}
     ${pic ? '' : `<div class="empty-state">${icon('camera', 36)}<b style="color:var(--text)">${tr(`צלמו את מה שאכלתם ב${meal}`, `Take a photo of your ${meal.toLowerCase()}`)}</b><span class="small muted">${tr('Gemini יכתוב מה יש בצלחת ובערך כמה. לפני ההוספה אפשר לבדוק ולתקן.', "Gemini writes what's on the plate and about how much. You can check and fix it before adding.")}</span></div>`}
     <div class="row" style="gap:8px">
-      ${phone ? `<button class="btn primary grow" data-act="plateCam">${icon('camera', 18)}${tr('צילום', 'Camera')}</button>` : ''}
-      <button class="btn grow${phone ? '' : ' primary'}" data-act="plateGal">${icon('image', 18)}${phone ? tr('מתמונה קיימת', 'From a photo') : tr('בחירת תמונה', 'Choose a photo')}</button>
+      ${phone ? `<button class="btn grow${PLATE.err && PLATE.img ? '' : ' primary'}" data-act="plateCam">${icon('camera', 18)}${tr('צילום', 'Camera')}</button>` : ''}
+      <button class="btn grow${phone || (PLATE.err && PLATE.img) ? '' : ' primary'}" data-act="plateGal">${icon('image', 18)}${phone ? tr('מתמונה קיימת', 'From a photo') : tr('בחירת תמונה', 'Choose a photo')}</button>
     </div>
     <div class="small muted">${tr('כדאי לצלם מלמעלה ובאור טוב, שכל האוכל ייראה. התמונה נשלחת ל-Google לזיהוי (צריך אינטרנט) ולא נשמרת באפליקציה.', 'Best from above in good light, with all the food in view. The photo is sent to Google to recognize the food (needs internet) and is not kept in the app.')}</div>
     <input type="file" accept="image/*" id="plateFile" data-on="plateFile" hidden>
@@ -186,6 +193,17 @@ function plateFromAnswer(v) {
   return { lines, vals, dish, note: typeof v.note === 'string' ? v.note.trim() : '' };
 }
 
+/** Seconds since the photo was sent, after the first few. */
+function plateSecText() {
+  const sec = PLATE.t0 ? Math.round((Date.now() - PLATE.t0) / 1000) : 0;
+  return sec >= 3 ? tr(`${sec} שנ׳`, `${sec}s`) : '';
+}
+/** The answer, read: the lines and values, or null if it isn't the list that was asked for. */
+function plateParse(text) {
+  let v = null;
+  try { v = JSON.parse(text.slice(text.search(/[[{]/), Math.max(text.lastIndexOf('}'), text.lastIndexOf(']')) + 1)); } catch (e) { v = null; }
+  return plateFromAnswer(v);
+}
 /** A photo of the meal arrived (base64 JPEG). */
 window.onFoodPhoto = (b64, status) => {
   if (status === 'cancel') return;
@@ -195,52 +213,37 @@ window.onFoodPhoto = (b64, status) => {
     plateRefresh();
     return;
   }
-  Object.assign(PLATE, { img: b64, step: 'start', text: '', vals: {}, err: '', note: '', reading: true });
+  plateStop();
+  Object.assign(PLATE, { img: b64, step: 'start', text: '', vals: {}, dish: {}, err: '', note: '', status: '', reading: true, t0: Date.now() });
   plateRefresh();
-  const s = aiSet(), main = s.model || 'gemini-flash-latest';
-  const tries = [{ model: main, schema: true }, { model: main, schema: false }];
-  if (s.fallback && s.fallback !== main) tries.push({ model: s.fallback, schema: false });
-  let why = '';
-  const fail = () => {
-    PLATE.reading = false;
-    PLATE.err = tr('Gemini לא הצליח לזהות את התמונה', "Gemini couldn't recognize the photo") + (why ? ` (${why})` : '');
-    plateRefresh();
-  };
-  const next = () => {
-    if (!sheetStack.find(x => x.id === 'plate')) return; // the window was closed meanwhile
-    const t = tries.shift();
-    if (!t) { fail(); return; }
-    const gc = Object.assign(aiGenCfg(t.model, (s.think || {})[t.model] ? 1 : 0), { responseMimeType: 'application/json' });
-    if (t.schema) gc.responseSchema = PLATE_SCHEMA;
-    const body = { contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }, { text: platePrompt() }] }], generationConfig: gc };
-    let out = '';
-    aiStream(t.model, body, {
-      chunk(x) { out += x; },
-      blocked(fr) { why = `${tr('נחסם', 'blocked')} (${fr})`; },
-      truncated() { },
-      done() {
-        if (!sheetStack.find(x => x.id === 'plate')) return;
-        let v = null;
-        try { v = JSON.parse(out.slice(out.search(/[[{]/), Math.max(out.lastIndexOf('}'), out.lastIndexOf(']')) + 1)); } catch (e) { v = null; }
-        const r = plateFromAnswer(v);
-        if (!r) { why = out.trim() ? tr('התשובה לא הובנה', "the answer wasn't understood") : tr('לא התקבלה תשובה', 'no answer came back'); next(); return; }
-        PLATE.reading = false;
-        PLATE.note = r.note;
-        if (!r.lines.length) {
-          PLATE.err = tr('לא זיהיתי אוכל בתמונה. אפשר לצלם שוב, קרוב יותר ובאור טוב.', "I didn't find food in the photo. Try again, closer and in good light.");
-          plateRefresh();
-          return;
-        }
-        PLATE.text = r.lines.join('\n');
-        PLATE.vals = r.vals;
-        PLATE.dish = r.dish;
-        PLATE.step = 'result';
+  PLATE.tick = setInterval(() => {
+    const e = $('#plateSec');
+    if (!e || !PLATE.reading) { clearInterval(PLATE.tick); PLATE.tick = 0; return; }
+    e.textContent = plateSecText();
+  }, 1000);
+  PLATE.ask = aiPhotoAsk({
+    b64, prompt: platePrompt(), schema: PLATE_SCHEMA, res: 'MEDIA_RESOLUTION_MEDIUM',
+    parse: plateParse,
+    status(t) { PLATE.status = t; const e = $('#plateStat'); if (e) e.textContent = t; },
+    done(r) {
+      PLATE.ask = null; plateStop();
+      if (!sheetStack.find(x => x.id === 'plate')) return;
+      PLATE.note = r.note;
+      if (!r.lines.length) {
+        PLATE.err = tr('לא זיהיתי אוכל בתמונה. אפשר לצלם שוב, קרוב יותר ובאור טוב.', "I didn't find food in the photo. Try again, closer and in good light.");
         plateRefresh();
-      },
-      error(code, body) { why = mktGemWhy(code, body); next(); },
-    });
-  };
-  next();
+        return;
+      }
+      Object.assign(PLATE, { text: r.lines.join('\n'), vals: r.vals, dish: r.dish, step: 'result' });
+      plateRefresh();
+    },
+    fail(why) {
+      PLATE.ask = null; plateStop();
+      if (!sheetStack.find(x => x.id === 'plate')) return;
+      PLATE.err = tr('Gemini לא הצליח לזהות את התמונה', "Gemini couldn't recognize the photo") + (why ? ` (${why})` : '');
+      plateRefresh();
+    },
+  });
 };
 /** A photo chosen in the browser / the Windows app: made smaller first. */
 function plateReadFile(file) {
@@ -248,12 +251,12 @@ function plateReadFile(file) {
   const img = new Image();
   const url = URL.createObjectURL(file);
   img.onload = () => {
-    const sc = Math.min(1, 1280 / Math.max(img.width, img.height));
+    const sc = Math.min(1, 1024 / Math.max(img.width, img.height));
     const cv = document.createElement('canvas');
     cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
     cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
     URL.revokeObjectURL(url);
-    window.onFoodPhoto(cv.toDataURL('image/jpeg', 0.85).split(',')[1], 'ok');
+    window.onFoodPhoto(cv.toDataURL('image/jpeg', 0.8).split(',')[1], 'ok');
   };
   img.onerror = () => { URL.revokeObjectURL(url); window.onFoodPhoto(null, 'error'); };
   img.src = url;
@@ -263,7 +266,9 @@ const PLATE_ACT = {
   openPlate() { const inp = $('#sheets [data-on="addText"]'); if (inp) ADD.text = inp.value; openPlate(ADD.meal); },
   plateCam() { if (A && A.photo) A.photo('food', 'camera'); else { const f = $('#plateFile'); if (f) { f.setAttribute('capture', 'environment'); f.click(); } } },
   plateGal() { if (A && A.photo) A.photo('food', 'gallery'); else { const f = $('#plateFile'); if (f) { f.removeAttribute('capture'); f.click(); } } },
-  plateAgain() { Object.assign(PLATE, { step: 'start', img: '', text: '', vals: {}, dish: {}, err: '', note: '' }); plateRefresh(); },
+  plateAgain() { plateStop(); Object.assign(PLATE, { step: 'start', img: '', text: '', vals: {}, dish: {}, err: '', note: '' }); plateRefresh(); },
+  plateCancel() { plateStop(); PLATE.err = ''; plateRefresh(); },
+  plateRetry() { if (PLATE.img) window.onFoodPhoto(PLATE.img, 'ok'); },
   plateToChat() { while (sheetStack.length) closeSheet(); S.tab = 'chat'; render({ anim: true }); },
   plateAdd() {
     const box = $('#sheets [data-on="plateText"]');

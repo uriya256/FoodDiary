@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
         when (photoMode) {
             "lens" -> sendToLens(uri)
             "label" -> labelPhoto(uri)
-            "food" -> jpegToPage(uri, "onFoodPhoto", 1280)
+            "food" -> jpegToPage(uri, "onFoodPhoto", 1024, 80) // enough to see the food, and quick to send
             else -> ocrFrom(uri)
         }
     }
@@ -121,17 +121,17 @@ class MainActivity : ComponentActivity() {
     /** A photo of a nutrition label: the page gets it as a JPEG (for Gemini) and can ask for it to be read here (labelOcr). */
     private fun labelPhoto(uri: Uri) {
         labelUri = uri
-        jpegToPage(uri, "onLabelPhoto", 1600)
+        jpegToPage(uri, "onLabelPhoto", 1600, 85)
     }
 
     /** The photo, made smaller, goes to the page as a JPEG in base64: window.<cb>(b64, 'ok'). */
-    private fun jpegToPage(uri: Uri, cb: String, maxSide: Int) {
+    private fun jpegToPage(uri: Uri, cb: String, maxSide: Int, quality: Int) {
         Thread {
             val b64 = try {
                 val bmp = Ocr.loadBitmap(this, uri, maxSide)
                 if (bmp == null) null else {
                     val out = ByteArrayOutputStream()
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
                     Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                 }
             } catch (e: Throwable) { null }

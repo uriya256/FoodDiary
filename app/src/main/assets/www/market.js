@@ -317,8 +317,11 @@ function mktGemWhy(code, body) {
   try { msg = (JSON.parse(body).error || {}).message || ''; } catch (e) { msg = String(body || ''); }
   msg = msg.replace(/\s+/g, ' ').slice(0, 140);
   if (code === 0) return tr('אין חיבור לאינטרנט', 'no internet connection');
+  if (code === -1) return tr('החיבור ל-Google נקטע', 'the connection to Google dropped');
+  if (code === -2 || code === -3) return tr('Google לא ענה בזמן', "Google didn't answer in time");
   if (code === 429) return tr('הגעת למגבלת השימוש החינמית לרגע', 'the free usage limit was reached for now');
   if (code === 401 || code === 403 || /API_KEY|api key/i.test(msg)) return tr('המפתח לא תקין', 'the key is not valid');
+  if (code >= 500) return tr('השרתים של Google עמוסים כרגע', "Google's servers are busy right now");
   if (code === 'empty') return tr('לא מצא ערכים בתמונה', "it didn't find values in the photo");
   return `${tr('שגיאה', 'error')} ${code}${msg ? ': ' + msg : ''}`;
 }
@@ -340,40 +343,27 @@ window.onLabelPhoto = (b64, status, detail) => {
     return;
   }
   mktReading(tr('Gemini קורא את הערכים מהתמונה…', 'Gemini is reading the values…'));
-  const s = aiSet(), main = s.model || 'gemini-flash-latest';
-  const tries = [{ model: main, schema: true }, { model: main, schema: false }];
-  if (s.fallback && s.fallback !== main) tries.push({ model: s.fallback, schema: false });
-  let why = '', best = null, bestRaw = '';
-  const next = () => {
-    const t = tries.shift();
-    if (!t) {
+  // the best partial answer, if no try finds all the values
+  let best = null, bestRaw = '';
+  const have = (x) => x ? ['k', 'p', 'c', 'f'].filter(k => x[k] != null).length : 0;
+  aiPhotoAsk({
+    b64, prompt: LABEL_PROMPT, schema: LABEL_SCHEMA,
+    parse(out) {
+      let v = null;
+      try { v = JSON.parse(out.slice(out.search(/[[{]/), Math.max(out.lastIndexOf('}'), out.lastIndexOf(']')) + 1)); } catch (e) { v = null; }
+      const vals = mktLabelFrom(v);
+      if (have(vals) >= 3) return vals;
+      if (have(vals) > have(best)) { best = vals; bestRaw = out; }
+      return null;
+    },
+    status(t) { if (MKT.reading) mktReading(t); },
+    done(vals) { MKT.gemErr = ''; mktGotLabel(vals, 'gemini', ''); },
+    fail(why) {
       MKT.gemErr = why;
       if (best) { mktGotLabel(best, 'gemini', bestRaw); return; }
       if (!offline()) { mktReading(''); toast(tr('Gemini לא הצליח לקרוא את התמונה', "Gemini couldn't read the photo") + (why ? ` (${why})` : '')); }
-      return;
-    }
-    const gc = Object.assign(aiGenCfg(t.model, (s.think || {})[t.model] ? 1 : 0), { responseMimeType: 'application/json' });
-    if (t.schema) gc.responseSchema = LABEL_SCHEMA;
-    const body = { contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }, { text: LABEL_PROMPT }] }], generationConfig: gc };
-    let out = '';
-    aiStream(t.model, body, {
-      chunk(x) { out += x; },
-      blocked(fr) { why = `${tr('נחסם', 'blocked')} (${fr})`; },
-      truncated() { },
-      done() {
-        let v = null;
-        try { v = JSON.parse(out.slice(out.search(/[[{]/), Math.max(out.lastIndexOf('}'), out.lastIndexOf(']')) + 1)); } catch (e) { v = null; }
-        const vals = mktLabelFrom(v);
-        const have = vals ? ['k', 'p', 'c', 'f'].filter(k => vals[k] != null).length : 0;
-        if (have >= 3) { MKT.gemErr = ''; mktGotLabel(vals, 'gemini', ''); return; }
-        if (have && (!best || have > ['k', 'p', 'c', 'f'].filter(k => best[k] != null).length)) { best = vals; bestRaw = out; }
-        why = out.trim() ? mktGemWhy('empty') : tr('לא התקבלה תשובה', 'no answer came back');
-        next();
-      },
-      error(code, body) { why = mktGemWhy(code, body); next(); },
-    });
-  };
-  next();
+    },
+  });
 };
 function mktNum(x) { const v = parseFloat(String(x == null ? '' : x).replace(',', '.')); return isFinite(v) && v >= 0 ? v : null; }
 /** The phone read the photo's text offline: first as one block of rows, then (if that missed values) letting it find columns. */
