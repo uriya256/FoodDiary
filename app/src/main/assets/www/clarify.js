@@ -12,6 +12,8 @@ const AMBIG = {
       { he: 'לחמנייה', en: 'roll', label: ['בלחמנייה', 'In a roll'] },
       { he: 'לחם', en: 'bread', unit: 'פרוסות', per: 2, label: ['2 פרוסות לחם', '2 slices of bread'] },
       { he: 'לחם מלא', en: 'whole wheat bread', unit: 'פרוסות', per: 2, label: ['2 פרוסות לחם מלא', '2 slices whole wheat'] },
+      { he: 'לחם כוסמין', en: 'spelt bread', unit: 'פרוסות', per: 2, label: ['2 פרוסות לחם כוסמין', '2 slices spelt bread'] },
+      { he: 'לחם ללא גלוטן', en: 'gluten-free bread', unit: 'פרוסות', per: 2, label: ['2 פרוסות לחם ללא גלוטן', '2 slices gluten-free'] },
       { he: 'פיתה', en: 'pita', label: ['בפיתה', 'In a pita'] },
       { he: 'באגט', en: 'baguette', unit: 'חתיכות', per: 1, label: ['בבאגט', 'In a baguette'] },
       { he: 'טוסט', en: 'toast', label: ['טוסט', 'Toasted sandwich'] },
@@ -54,6 +56,8 @@ const AMBIG = {
       { he: 'לחם', en: 'bread', label: ['לבן', 'White'] },
       { he: 'לחם מלא', en: 'whole wheat bread', label: ['מלא / דגנים', 'Whole wheat'] },
       { he: 'לחם קל', en: 'light bread', label: ['לחם קל', 'Light bread'] },
+      { he: 'לחם כוסמין', en: 'spelt bread', label: ['כוסמין', 'Spelt'] },
+      { he: 'לחם ללא גלוטן', en: 'gluten-free bread', label: ['ללא גלוטן', 'Gluten-free'] },
     ],
   },
   chicken: {

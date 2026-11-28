@@ -266,10 +266,11 @@ button.badge { min-height: 32px; }
 .iconbtn.plain { background: var(--surface-2); border-color: transparent; }
 .iconbtn.primary { background: var(--accent-strong); color: var(--accent-ink); border-color: transparent; }
 .iconbtn.tonal { width: 40px; height: 40px; background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
+.iconbtn.soft { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
 @media (hover: hover) {
   .iconbtn:hover, .iconbtn.flat:hover, .iconbtn.plain:hover { background: var(--surface-2); color: var(--text); }
   .iconbtn.primary:hover { background: var(--accent-strong); color: var(--accent-ink); filter: brightness(.92); }
-  .iconbtn.tonal:hover { background: var(--a22); color: var(--accent-text); }
+  .iconbtn.tonal:hover, .iconbtn.soft:hover { background: var(--a22); color: var(--accent-text); }
 }
 .iconbtn:active, .btn:active, .chip:active, .tab:active, .datebtn:active, .badge:active { transform: scale(.96); }
 .linkbtn { border: none; background: none; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; min-height: 32px; padding: 0 4px; font-size: 12.5px; display: inline-flex; align-items: center; gap: 4px; }
@@ -680,6 +681,7 @@ html.dark .sheet { border: 1px solid var(--line); border-bottom: none; }
 .eprod .grow svg, .s svg, .muted svg { vertical-align: -2px; }
 .chkrow { gap: 10px; align-items: flex-start; padding: 6px 0; }
 .chkrow input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--accent, currentColor); }
+.plateimg { display: block; width: 100%; max-height: 240px; object-fit: cover; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--surface-2, transparent); }
 .mktco { display: flex; flex-direction: column; gap: 12px; }
 .mktall { margin-top: 6px; }
 .mktall > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--accent-text); line-height: 36px; padding: 0 2px; }

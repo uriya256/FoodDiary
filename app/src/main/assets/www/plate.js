@@ -1,0 +1,292 @@
+'use strict';
+/* =============================================================================
+ * A photo of the meal -> what's on the plate, written the way the diary writes food.
+ * Gemini looks at the photo (the free key from the chat, and internet) and lists the foods with amounts.
+ * The user checks the list, can change it, and adds it to the meal. Foods the app doesn't know get Gemini's
+ * typical values per 100 g, so their calories count too. Loaded after market.js, before app.js.
+ * ========================================================================== */
+
+const PLATE = { meal: 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '' };
+
+function openPlate(meal) {
+  Object.assign(PLATE, { meal: meal || ADD.meal || 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '' });
+  openSheet('plate', plateHtml(), { full: true, title: tr('מה יש בצלחת?', "What's on the plate?") });
+}
+function plateRefresh() { if (sheetStack.find(s => s.id === 'plate')) replaceSheetBody('plate', plateHtml()); }
+
+function plateHtml() {
+  const head = sheetHead(tr('מה יש בצלחת?', "What's on the plate?"));
+  const pic = PLATE.img ? `<img class="plateimg" src="data:image/jpeg;base64,${PLATE.img}" alt="${tr('התמונה של הארוחה', 'The photo of the meal')}">` : '';
+  if (PLATE.reading) {
+    return head + `<div class="body">${pic}
+      <div class="row" style="gap:10px"><span class="spin"></span><span class="grow">${tr('Gemini מסתכל על הצלחת…', 'Gemini is looking at the plate…')}</span></div></div>`;
+  }
+  if (PLATE.step === 'result') return head + plateResultHtml(pic);
+  return head + plateStartHtml(pic);
+}
+
+function plateStartHtml(pic) {
+  const phone = !!(A && A.photo);
+  const meal = MEAL[PLATE.meal] ? MEAL[PLATE.meal].label : '';
+  if (!aiSet().key) {
+    return `<div class="body">
+      <div class="empty-state">${icon('camera', 36)}<b style="color:var(--text)">${tr('צלמו את הצלחת, והאפליקציה תכתוב מה יש בה', 'Take a photo of the plate, and the app writes down what is on it')}</b></div>
+      <p class="small muted" style="margin:0">${tr('הזיהוי נעשה ב-Google Gemini, בחינם. צריך פעם אחת מפתח אישי וחינמי, שמגדירים בצ׳אט (אותו מפתח משמש גם לצ׳אט ולקריאת תוויות).', 'Gemini (Google) recognizes the food, for free. You need a free personal key once; you set it up in the chat (the same key works for the chat and for reading labels).')}</p>
+      <button class="btn primary big block" data-act="plateToChat">${icon('sparkle', 18)}${tr('להגדרת המפתח בצ׳אט', 'Set up the key in the chat')}</button>
+    </div>`;
+  }
+  return `<div class="body">
+    ${pic}
+    ${PLATE.err ? `<div class="small warn-t">${esc(PLATE.err)}</div>` : ''}
+    ${PLATE.note ? `<div class="small muted">${esc(PLATE.note)}</div>` : ''}
+    ${pic ? '' : `<div class="empty-state">${icon('camera', 36)}<b style="color:var(--text)">${tr(`צלמו את מה שאכלתם ב${meal}`, `Take a photo of your ${meal.toLowerCase()}`)}</b><span class="small muted">${tr('Gemini יכתוב מה יש בצלחת ובערך כמה. לפני ההוספה אפשר לבדוק ולתקן.', "Gemini writes what's on the plate and about how much. You can check and fix it before adding.")}</span></div>`}
+    <div class="row" style="gap:8px">
+      ${phone ? `<button class="btn primary grow" data-act="plateCam">${icon('camera', 18)}${tr('צילום', 'Camera')}</button>` : ''}
+      <button class="btn grow${phone ? '' : ' primary'}" data-act="plateGal">${icon('image', 18)}${phone ? tr('מתמונה קיימת', 'From a photo') : tr('בחירת תמונה', 'Choose a photo')}</button>
+    </div>
+    <div class="small muted">${tr('כדאי לצלם מלמעלה ובאור טוב, שכל האוכל ייראה. התמונה נשלחת ל-Google לזיהוי (צריך אינטרנט) ולא נשמרת באפליקציה.', 'Best from above in good light, with all the food in view. The photo is sent to Google to recognize the food (needs internet) and is not kept in the app.')}</div>
+    <input type="file" accept="image/*" id="plateFile" data-on="plateFile" hidden>
+  </div>`;
+}
+
+function plateResultHtml(pic) {
+  const meal = MEAL[PLATE.meal] ? MEAL[PLATE.meal].label : '';
+  const rows = Math.min(10, Math.max(3, PLATE.text.split('\n').length + 1));
+  return `<div class="body">
+    ${pic}
+    ${PLATE.note ? `<div class="small muted">${esc(PLATE.note)}</div>` : ''}
+    <label class="field"><span>${tr('מה יש בצלחת (מאכל בכל שורה, אפשר לתקן)', "What's on the plate (a food on each line; you can fix it)")}</span>
+      <textarea class="note" rows="${rows}" data-on="plateText" autocomplete="off">${esc(PLATE.text)}</textarea></label>
+    <div id="plateLive">${plateLiveHtml()}</div>
+    <div class="small muted">${tr('הכמויות הן הערכה של Gemini לפי התמונה. כדאי לבדוק אותן, במיוחד רטבים ושמן שלא רואים.', "The amounts are Gemini's estimate from the photo. Worth checking, especially sauces and oil you can't see.")}</div>
+  </div>
+  <footer><button class="btn" data-act="plateAgain">${icon('camera', 18)}${tr('צילום אחר', 'Another photo')}</button><button class="btn primary grow" data-act="plateAdd">${icon('plus', 18)}${tr(`הוספה ל${meal}`, `Add to ${meal.toLowerCase()}`)}</button></footer>`;
+}
+
+/** The diary items in the text. A line as Gemini wrote it is one food, even when its name has other foods'
+ *  names in it ("קציצות דגים ברוטב" is not meatballs + fish); a line the user wrote is read like the add box. */
+function plateItems(text) {
+  const out = [];
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parsed = P.parseItems(line, lex());
+    const dish = PLATE.dish[line];
+    if (dish && parsed.length > 1) out.push({ name: dish, qty: parsed[0].qty, unit: parsed[0].unit, with: [], note: '' });
+    else out.push(...parsed);
+  }
+  return out;
+}
+/** What will be added, and about how many calories (with Gemini's values for foods the app doesn't know). */
+function plateLiveHtml() {
+  const items = plateItems(PLATE.text);
+  if (!items.length) return `<div class="small muted">${tr('אין עדיין מה להוסיף.', 'Nothing to add yet.')}</div>`;
+  const show = typeof nutOn === 'function' && nutOn();
+  const user = plateUser(items);
+  let sum = 0;
+  const chips = items.map(it => {
+    const n = show ? NU.itemNut(it, (t) => (user[t] && !plateKnown(t) ? { name: t, cat: catOf(t) } : resolveFood(t)), user) : null;
+    if (n) sum += n.k;
+    const k = n && !n.unknown ? ` · ${kc(Math.round(n.k))}` : '';
+    return `<span class="chip sel">${esc(P.formatItem(it))}${k}</span>`;
+  }).join('');
+  return `<div class="preview"><span class="small muted">${tr('יתווסף:', 'Will be added:')}</span><div class="chips">${chips}</div>
+    ${show && sum > 0 ? `<div class="small" style="font-weight:600">${tr(`בערך ${kc(Math.round(sum))} קלוריות`, `About ${kc(Math.round(sum))} calories`)}</div>` : ''}</div>`;
+}
+/** db.nut with Gemini's values for the foods the app doesn't know yet. */
+function plateUser(items) {
+  const user = Object.assign({}, db.nut || {});
+  for (const it of items) {
+    const v = PLATE.vals[nk(it.name)];
+    if (v && !plateKnown(it.name)) user[it.name] = v;
+  }
+  return user;
+}
+/** Whether the app has values for the whole name: the user's own, or a food of the built-in table.
+ *  (Not just a food inside the name: "קציצות דגים ברוטב" is not "קציצות".) */
+function plateKnown(name) {
+  if (db.nut && db.nut[name]) return true;
+  const c = lex().aliases[nk(name)];
+  return !!(c && (NU.NUT[c] || NU.NUT[NU.NUT_EN[c]] || (db.nut && db.nut[c])));
+}
+
+/* ---------- Gemini ---------- */
+const PLATE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' }, qty: { type: 'NUMBER', nullable: true }, unit: { type: 'STRING', nullable: true }, grams: { type: 'NUMBER', nullable: true },
+          k: { type: 'NUMBER', nullable: true }, p: { type: 'NUMBER', nullable: true }, c: { type: 'NUMBER', nullable: true }, f: { type: 'NUMBER', nullable: true },
+        },
+        required: ['name'],
+      },
+    },
+    note: { type: 'STRING' },
+  },
+  required: ['items'],
+};
+/** The app's own food names in the user's language, so Gemini writes foods the app already knows. */
+function plateNames() {
+  const en = LANG === 'en';
+  return Object.keys(BASE.dict).filter(n => en ? /^[a-z]/i.test(n) : /^[א-ת]/.test(n));
+}
+function platePrompt() {
+  const en = LANG === 'en';
+  const units = en ? 'slices, cups, tablespoons, teaspoons, pieces, bowls, eggs, cans, bottles' : FD.UNIT_LIST.filter(u => u !== 'גרם').join(', ');
+  return [
+    `This is a photo of a meal. List every food and drink in it, the way the person would write it in a food diary, ${en ? 'in English' : 'in Hebrew'}.`,
+    `name: when one of these foods fits, write exactly its name: ${plateNames().join(', ')}.`,
+    'Otherwise a short, common name. A mixed dish is one food (shakshuka, a tuna sandwich, a slice of pizza); foods that lie separately on the plate are separate foods (schnitzel, rice, salad).',
+    `qty and unit: how much there is. Things that are counted: the count, with unit null for whole items (1 schnitzel, 2 eggs, 1 apple) or one of these units: ${units}. Foods that are not counted (rice, pasta, salad, meat, cooked dishes, spreads on bread): the weight in grams, unit "${en ? 'g' : 'גרם'}". Estimate from the plate, the cutlery and usual portion sizes.`,
+    'grams: about how many grams of this food are on the plate.',
+    'k, p, c, f: typical kcal, protein, carbohydrates and fat in grams, per 100 g of that food as served.',
+    `Do not list the plate, cutlery, napkins or decorations; sauces and oil only when you can see them. If there is no food in the photo, return an empty list and say in note${en ? '' : ' (in Hebrew)'} what the photo shows.`,
+  ].join('\n');
+}
+/** Gemini's foods -> lines the diary understands ("150 גרם אורז"), the lines that are one dish, and the values
+ *  per 100 g (with the weight of one piece or serving) for foods the app may not know. */
+function plateFromAnswer(v) {
+  if (Array.isArray(v)) v = { items: v };
+  if (!v || typeof v !== 'object') return null;
+  const list = v.items || v.foods || v.food || [];
+  if (!Array.isArray(list)) return null;
+  const lines = [], vals = {}, dish = {};
+  const gram = /^(g|gr|gram|grams|גר|גר׳|גרם|גרמים)$/i;
+  for (const x of list) {
+    if (!x || typeof x !== 'object') continue;
+    const name = String(x.name || '').replace(/\s+/g, ' ').trim();
+    if (!name) continue;
+    const q = mktNum(x.qty);
+    let unit = String(x.unit || '').trim();
+    if (gram.test(unit)) unit = LANG === 'en' ? 'g' : 'גרם';
+    let line = name;
+    if (q != null && q > 0) {
+      const qs = P.fmtQty(Math.round(q * 4) / 4 || q);
+      line = unit ? `${qs} ${unit} ${name}` : (q === 1 ? name : `${qs} ${name}`);
+    }
+    // written the app's way when it is one food the app reads ("2 פרוסות לחם כוסמין"); else as it is, one dish
+    const parsed = P.parseItems(line, lex());
+    if (parsed.length === 1) line = P.formatItem(parsed[0]);
+    else if (parsed.length > 1) dish[line] = name;
+    lines.push(line);
+    const k = mktNum(x.k);
+    if (k != null && k > 0 && k < 950) {
+      const o = { k: Math.round(k), p: mktNum(x.p) || 0, c: mktNum(x.c) || 0, f: mktNum(x.f) || 0 };
+      // the weight of one: of a piece when counted ("2 קציצות", 160 g -> 80), of the serving when not
+      const g = mktNum(x.grams);
+      if (g > 0 && !unit) o.g = Math.round(q > 0 ? g / q : g);
+      vals[nk(name)] = o;
+      if (parsed.length === 1 && parsed[0].name !== name) vals[nk(parsed[0].name)] = o;
+    }
+  }
+  return { lines, vals, dish, note: typeof v.note === 'string' ? v.note.trim() : '' };
+}
+
+/** A photo of the meal arrived (base64 JPEG). */
+window.onFoodPhoto = (b64, status) => {
+  if (status === 'cancel') return;
+  if (!sheetStack.find(s => s.id === 'plate')) return;
+  if (!b64) {
+    PLATE.err = status === 'nocamera' ? tr('לא הצלחתי לפתוח את המצלמה', "Couldn't open the camera") : tr('לא הצלחתי לפתוח את התמונה', "Couldn't open the photo");
+    plateRefresh();
+    return;
+  }
+  Object.assign(PLATE, { img: b64, step: 'start', text: '', vals: {}, err: '', note: '', reading: true });
+  plateRefresh();
+  const s = aiSet(), main = s.model || 'gemini-flash-latest';
+  const tries = [{ model: main, schema: true }, { model: main, schema: false }];
+  if (s.fallback && s.fallback !== main) tries.push({ model: s.fallback, schema: false });
+  let why = '';
+  const fail = () => {
+    PLATE.reading = false;
+    PLATE.err = tr('Gemini לא הצליח לזהות את התמונה', "Gemini couldn't recognize the photo") + (why ? ` (${why})` : '');
+    plateRefresh();
+  };
+  const next = () => {
+    if (!sheetStack.find(x => x.id === 'plate')) return; // the window was closed meanwhile
+    const t = tries.shift();
+    if (!t) { fail(); return; }
+    const gc = Object.assign(aiGenCfg(t.model, (s.think || {})[t.model] ? 1 : 0), { responseMimeType: 'application/json' });
+    if (t.schema) gc.responseSchema = PLATE_SCHEMA;
+    const body = { contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }, { text: platePrompt() }] }], generationConfig: gc };
+    let out = '';
+    aiStream(t.model, body, {
+      chunk(x) { out += x; },
+      blocked(fr) { why = `${tr('נחסם', 'blocked')} (${fr})`; },
+      truncated() { },
+      done() {
+        if (!sheetStack.find(x => x.id === 'plate')) return;
+        let v = null;
+        try { v = JSON.parse(out.slice(out.search(/[[{]/), Math.max(out.lastIndexOf('}'), out.lastIndexOf(']')) + 1)); } catch (e) { v = null; }
+        const r = plateFromAnswer(v);
+        if (!r) { why = out.trim() ? tr('התשובה לא הובנה', "the answer wasn't understood") : tr('לא התקבלה תשובה', 'no answer came back'); next(); return; }
+        PLATE.reading = false;
+        PLATE.note = r.note;
+        if (!r.lines.length) {
+          PLATE.err = tr('לא זיהיתי אוכל בתמונה. אפשר לצלם שוב, קרוב יותר ובאור טוב.', "I didn't find food in the photo. Try again, closer and in good light.");
+          plateRefresh();
+          return;
+        }
+        PLATE.text = r.lines.join('\n');
+        PLATE.vals = r.vals;
+        PLATE.dish = r.dish;
+        PLATE.step = 'result';
+        plateRefresh();
+      },
+      error(code, body) { why = mktGemWhy(code, body); next(); },
+    });
+  };
+  next();
+};
+/** A photo chosen in the browser / the Windows app: made smaller first. */
+function plateReadFile(file) {
+  if (!file) return;
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  img.onload = () => {
+    const sc = Math.min(1, 1280 / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url);
+    window.onFoodPhoto(cv.toDataURL('image/jpeg', 0.85).split(',')[1], 'ok');
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); window.onFoodPhoto(null, 'error'); };
+  img.src = url;
+}
+
+const PLATE_ACT = {
+  openPlate() { const inp = $('#sheets [data-on="addText"]'); if (inp) ADD.text = inp.value; openPlate(ADD.meal); },
+  plateCam() { if (A && A.photo) A.photo('food', 'camera'); else { const f = $('#plateFile'); if (f) { f.setAttribute('capture', 'environment'); f.click(); } } },
+  plateGal() { if (A && A.photo) A.photo('food', 'gallery'); else { const f = $('#plateFile'); if (f) { f.removeAttribute('capture'); f.click(); } } },
+  plateAgain() { Object.assign(PLATE, { step: 'start', img: '', text: '', vals: {}, dish: {}, err: '', note: '' }); plateRefresh(); },
+  plateToChat() { while (sheetStack.length) closeSheet(); S.tab = 'chat'; render({ anim: true }); },
+  plateAdd() {
+    const box = $('#sheets [data-on="plateText"]');
+    if (box) PLATE.text = box.value;
+    const items = plateItems(PLATE.text);
+    if (!items.length) { toast(tr('אין מה להוסיף', 'Nothing to add')); return; }
+    // foods the app doesn't know: Gemini's typical values, so they count (the user can change them later)
+    let learned = false;
+    for (const it of items) {
+      const v = PLATE.vals[nk(it.name)];
+      if (v && !plateKnown(it.name)) { db.nut = db.nut || {}; db.nut[it.name] = Object.assign({ gk: 'serving' }, v); learned = true; }
+    }
+    if (learned && typeof nutInvalidate === 'function') nutInvalidate();
+    const meal = PLATE.meal;
+    closeSheet();
+    addItemsToMeal(S.date, meal, items);
+    if (sheetStack.find(s => s.id === 'add')) { ADD.meal = meal; replaceSheetBody('add', addSheetHtml()); }
+    else render({ keepScroll: true });
+  },
+};
+const PLATE_ON = {
+  plateText(el) { PLATE.text = el.value; const l = $('#plateLive'); if (l) l.innerHTML = plateLiveHtml(); },
+};
+const PLATE_FILE_ON = {
+  plateFile(el) { const f = el.files && el.files[0]; el.value = ''; plateReadFile(f); },
+};

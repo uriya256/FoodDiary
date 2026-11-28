@@ -75,10 +75,11 @@ class MainActivity : ComponentActivity() {
 
     // ---------- photo of a written note -> text ----------
     private var photoUri: Uri? = null
-    private var photoMode = "ocr" // "ocr" = read it here offline, "lens" = send the photo to Google Lens, "label" = a nutrition label
+    // "ocr" = read it here offline, "lens" = send the photo to Google Lens, "label" = a nutrition label, "food" = a photo of the meal
+    private var photoMode = "ocr"
     private var labelUri: Uri? = null
-    /** Who hears about a cancelled or failed photo. */
-    private fun photoCb() = if (photoMode == "label") "onLabelPhoto" else "onOcrText"
+    /** Who hears about the photo (and about a cancelled or failed one). */
+    private fun photoCb() = when (photoMode) { "label" -> "onLabelPhoto"; "food" -> "onFoodPhoto"; else -> "onOcrText" }
 
     private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val u = photoUri
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
         when (photoMode) {
             "lens" -> sendToLens(uri)
             "label" -> labelPhoto(uri)
+            "food" -> jpegToPage(uri, "onFoodPhoto", 1280)
             else -> ocrFrom(uri)
         }
     }
@@ -103,7 +105,7 @@ class MainActivity : ComponentActivity() {
         return FileProvider.getUriForFile(this, "$packageName.files", f)
     }
 
-    /** mode: "ocr" or "lens"; source: "camera" or "gallery" */
+    /** mode: "ocr", "lens", "label" or "food"; source: "camera" or "gallery" */
     fun photo(mode: String, source: String) {
         runOnUiThread {
             photoMode = mode
@@ -119,17 +121,22 @@ class MainActivity : ComponentActivity() {
     /** A photo of a nutrition label: the page gets it as a JPEG (for Gemini) and can ask for it to be read here (labelOcr). */
     private fun labelPhoto(uri: Uri) {
         labelUri = uri
+        jpegToPage(uri, "onLabelPhoto", 1600)
+    }
+
+    /** The photo, made smaller, goes to the page as a JPEG in base64: window.<cb>(b64, 'ok'). */
+    private fun jpegToPage(uri: Uri, cb: String, maxSide: Int) {
         Thread {
             val b64 = try {
-                val bmp = Ocr.loadBitmap(this, uri, 1600)
+                val bmp = Ocr.loadBitmap(this, uri, maxSide)
                 if (bmp == null) null else {
                     val out = ByteArrayOutputStream()
                     bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
                     Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                 }
             } catch (e: Throwable) { null }
-            if (b64 == null) js("window.onLabelPhoto && window.onLabelPhoto(null, 'error', 'image')")
-            else js("window.onLabelPhoto && window.onLabelPhoto(" + JSONObject.quote(b64) + ", 'ok')")
+            if (b64 == null) js("window.$cb && window.$cb(null, 'error', 'image')")
+            else js("window.$cb && window.$cb(" + JSONObject.quote(b64) + ", 'ok')")
         }.start()
     }
 

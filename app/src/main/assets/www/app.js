@@ -833,6 +833,7 @@ function addSheetHtml() {
     <div class="seg">${seg}</div>
     <form class="row" data-form="add" autocomplete="off">
       <input class="search grow" type="text" data-on="addText" value="${esc(ADD.text)}" placeholder="${tr('למשל: 3 אגוזי מלך, קפה עם חלב', 'e.g. 3 walnuts, coffee with milk')}" aria-label="${tr('מה אכלת', 'What did you eat')}" enterkeyhint="send" autocomplete="off">
+      <button type="button" class="iconbtn soft" data-act="openPlate" aria-label="${tr('צילום הצלחת: האפליקציה תכתוב מה יש בה', 'Photo of the plate: the app writes down what is on it')}" title="${tr('צילום הצלחת', 'Photo of the plate')}">${icon('camera')}</button>
       <button type="submit" class="iconbtn primary" aria-label="${tr('הוספה', 'Add')}">${icon('plus')}</button>
     </form>
     <div id="addLive">${addLiveHtml()}</div>
@@ -1755,9 +1756,9 @@ document.addEventListener('submit', (e) => {
   if (e.target.dataset.form === 'weight') weightSubmit();
   if (e.target.dataset.form === 'chat') { const t = e.target.querySelector('textarea'); aiSend(t ? t.value : AI.draft); }
 });
-Object.assign(ACT, AI_ACT, GYM_ACT, NUT_ACT, WT_ACT, CL_ACT, MKT_ACT);
-Object.assign(ON, AI_ON, GYM_ON, NUT_ON, WT_ON, CL_ON, MKT_ON);
-Object.assign(FILE_ON, MKT_FILE_ON);
+Object.assign(ACT, AI_ACT, GYM_ACT, NUT_ACT, WT_ACT, CL_ACT, MKT_ACT, PLATE_ACT);
+Object.assign(ON, AI_ON, GYM_ON, NUT_ON, WT_ON, CL_ON, MKT_ON, PLATE_ON);
+Object.assign(FILE_ON, MKT_FILE_ON, PLATE_FILE_ON);
 $('#datePicker').addEventListener('change', (e) => { if (e.target.value) setDate(e.target.value); });
 if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (db.settings.theme === 'auto') applyTheme(); });
 

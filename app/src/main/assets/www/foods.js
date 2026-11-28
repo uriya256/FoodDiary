@@ -61,12 +61,14 @@ const FOOD_LINES = `
 אורז מלא|whole|
 כוסמת|whole|
 שיבולת שועל|whole|קוואקר,דייסת שיבולת שועל,פתיתי שיבולת שועל
-לחם מלא|whole|לחם קמח מלא,קמח מלא,לחם דגנים,לחם מחיטה מלאה,לחם שיפון,לחם כוסמין,כוסמין
+לחם מלא|whole|לחם קמח מלא,קמח מלא,לחם דגנים,לחם מחיטה מלאה,לחם שיפון
+לחם כוסמין|whole|כוסמין,לחם כוסמין מלא,לחם קמח כוסמין,לחם מקמח כוסמין
 פיתה מלאה|whole|
 פסטה מלאה|whole|
 בורגול|whole|
 לחם|grain|לחם לבן,לחם אחיד
 לחם קל|grain|לחם לייט,לחם דיאט
+לחם ללא גלוטן|grain|לחם נטול גלוטן,לחם בלי גלוטן,לחם ללא-גלוטן
 חלה|grain|חלות
 פיתה|grain|פיתות
 לחמנייה|grain|לחמניה,לחמניות
@@ -199,10 +201,12 @@ quinoa|whole|
 brown rice|whole|
 oatmeal|whole|oats,porridge,rolled oats
 whole wheat bread|whole|whole grain bread,wholemeal bread,whole wheat,multigrain bread,rye bread
+spelt bread|whole|spelt,whole spelt bread
 whole wheat pita|whole|
 whole wheat pasta|whole|
 bread|grain|white bread
 light bread|grain|diet bread
+gluten-free bread|grain|gluten free bread,gf bread
 challah|grain|
 pita|grain|pitas,pita bread
 roll|grain|rolls,bun,buns
