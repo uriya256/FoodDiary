@@ -160,10 +160,34 @@ function loadDb() {
 }
 /** Turns saved or backed-up data into a full, current-format database. */
 function hydrateDb(d) {
+  const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+  if (!obj(d)) d = {};
   const f = freshDb();
   const defaults = f.settings;
   const out = Object.assign(f, d);
-  const ds = d.settings || {};
+  const ds = obj(d.settings) ? d.settings : {};
+  // a file from somewhere else, or one that was cut or edited by hand: whatever doesn't have the right shape is
+  // dropped, so a bad backup can never leave the app unable to open
+  for (const k of ['days', 'foods', 'aliases', 'nut']) if (!obj(out[k])) out[k] = {};
+  for (const k of ['ai', 'mkt', 'nut', 'water', 'gym', 'reminder']) if (ds[k] != null && !obj(ds[k])) delete ds[k];
+  for (const iso of Object.keys(out.days)) {
+    const day = out.days[iso];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !obj(day)) { delete out.days[iso]; continue; }
+    if (!obj(day.meals)) day.meals = {};
+    for (const m of Object.keys(day.meals)) {
+      day.meals[m] = Array.isArray(day.meals[m]) ? day.meals[m].filter(it => obj(it) && typeof it.name === 'string' && it.name.trim()) : [];
+      for (const it of day.meals[m]) {
+        if (!it.id) it.id = uid();
+        if (typeof it.qty !== 'number' || !isFinite(it.qty)) it.qty = null;
+        if (typeof it.unit !== 'string') it.unit = null;
+        it.with = Array.isArray(it.with) ? it.with.filter(w => typeof w === 'string') : [];
+        if (typeof it.note !== 'string') it.note = '';
+      }
+    }
+    if (day.drinks != null && !Array.isArray(day.drinks)) day.drinks = [];
+    if (!obj(day.mealNotes)) day.mealNotes = {};
+  }
+  out.templates = Array.isArray(out.templates) ? out.templates.filter(t => obj(t) && typeof t.name === 'string' && MEALS.includes(t.meal) && Array.isArray(t.items)).map(t => Object.assign(t, { id: t.id || uid(), items: t.items.filter(it => obj(it) && typeof it.name === 'string') })) : [];
   out.settings = Object.assign({}, defaults, ds);
   out.settings.reminder = Object.assign({ on: false, h: 21, m: 0 }, ds.reminder || {});
   if (!ds.water) delete out.settings.water; // let the upgrade below build it from the old "glasses" goal

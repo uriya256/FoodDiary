@@ -10,6 +10,12 @@ import java.io.File
 class Bridge(private val act: MainActivity) {
 
     private val prefs = act.getSharedPreferences("diary", Context.MODE_PRIVATE)
+    private val backupLock = Any()
+    /** A backup file that was written to its end: JSON that opens with { and closes with }. */
+    private fun looksWhole(f: File): Boolean = try {
+        val t = f.readText(Charsets.UTF_8).trim()
+        t.length > 2 && t.startsWith("{") && t.endsWith("}")
+    } catch (_: Exception) { false }
 
     @JavascriptInterface
     fun isApp(): Boolean = true
@@ -174,22 +180,27 @@ class Bridge(private val act: MainActivity) {
     @JavascriptInterface
     fun autoBackup(json: String) {
         Thread {
-            try {
-                val dir = act.filesDir
-                val tmp = File(dir, "backup.tmp")
-                tmp.writeText(json, Charsets.UTF_8)
-                val main = File(dir, "backup.json")
-                if (main.exists()) main.copyTo(File(dir, "backup.prev.json"), overwrite = true)
-                tmp.renameTo(main)
-            } catch (_: Exception) { }
+            synchronized(backupLock) { // one write at a time: two quick saves must not mix their files
+                try {
+                    val dir = act.filesDir
+                    val tmp = File(dir, "backup.tmp")
+                    tmp.writeText(json, Charsets.UTF_8)
+                    val main = File(dir, "backup.json")
+                    if (main.exists() && looksWhole(main)) main.copyTo(File(dir, "backup.prev.json"), overwrite = true)
+                    tmp.renameTo(main)
+                } catch (_: Exception) { }
+            }
         }.start()
     }
 
     @JavascriptInterface
     fun readAutoBackup(): String {
-        return try {
-            val f = File(act.filesDir, "backup.json")
-            if (f.exists()) f.readText(Charsets.UTF_8) else ""
-        } catch (_: Exception) { "" }
+        return synchronized(backupLock) {
+            try {
+                // the last backup; if it was cut in the middle (the phone died while writing), the one before it
+                val f = listOf("backup.json", "backup.prev.json").map { File(act.filesDir, it) }.firstOrNull { it.exists() && looksWhole(it) }
+                f?.readText(Charsets.UTF_8) ?: ""
+            } catch (_: Exception) { "" }
+        }
     }
 }

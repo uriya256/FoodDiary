@@ -301,9 +301,12 @@ class MainActivity : ComponentActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 if (url.host == "appassets.androidplatform.net") return false
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, url))
-                } catch (_: Exception) { }
+                // a link out of the app: only to the web, mail or phone (never a file or another app's private link)
+                if (url.scheme in setOf("http", "https", "mailto", "tel")) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                    } catch (_: Exception) { }
+                }
                 return true
             }
 
@@ -413,6 +416,7 @@ class MainActivity : ComponentActivity() {
     /** Opens a web page over the app, with a button that reads the nutrition table from it (www/extract.js). */
     @SuppressLint("SetJavaScriptEnabled")
     fun openWeb(url: String, lang: String, dark: Boolean) {
+        if (!(url.startsWith("https://") || url.startsWith("http://"))) return
         runOnUiThread {
             removeWebPanel()
             val he = lang != "en"
@@ -432,6 +436,7 @@ class MainActivity : ComponentActivity() {
                 text = "✕"; textSize = 20f; setTextColor(fg); gravity = Gravity.CENTER
                 contentDescription = if (he) "סגירה" else "Close"
                 setOnClickListener { closeWebPanel(true) }
+                asButton(this)
             }
             val title = TextView(this).apply {
                 text = if (he) "טוען…" else "Loading…"; textSize = 15f; setTextColor(fg)
@@ -444,6 +449,10 @@ class MainActivity : ComponentActivity() {
             wv.settings.domStorageEnabled = true
             wv.settings.useWideViewPort = true
             wv.settings.loadWithOverviewMode = true
+            wv.settings.allowFileAccess = false   // an outside site: the web only, nothing of the phone
+            wv.settings.allowContentAccess = false
+            wv.settings.builtInZoomControls = true // pinch to enlarge small print on the site
+            wv.settings.displayZoomControls = false
             wv.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val sc = request.url.scheme ?: ""
@@ -461,6 +470,7 @@ class MainActivity : ComponentActivity() {
                 setOnClickListener {
                     wv.evaluateJavascript(extractJs) { r -> js("window.onWebValues && window.onWebValues(${r ?: "null"})") }
                 }
+                asButton(this)
             }
             panel.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             panel.addView(wv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -470,6 +480,17 @@ class MainActivity : ComponentActivity() {
             browser = wv
             wv.loadUrl(url)
         }
+    }
+
+    /** A text that works as a button: a screen reader says "button", and a keyboard can reach it. */
+    private fun asButton(v: android.view.View) {
+        v.isFocusable = true
+        ViewCompat.setAccessibilityDelegate(v, object : androidx.core.view.AccessibilityDelegateCompat() {
+            override fun onInitializeAccessibilityNodeInfo(host: android.view.View, info: androidx.core.view.accessibility.AccessibilityNodeInfoCompat) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = android.widget.Button::class.java.name
+            }
+        })
     }
 
     private fun removeWebPanel() {
