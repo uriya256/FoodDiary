@@ -437,16 +437,26 @@ window.onWebValues = (s) => {
   let v = null;
   try { v = typeof s === 'string' ? JSON.parse(s) : s; } catch (e) { v = null; }
   const have = v ? ['k', 'p', 'c', 'f'].filter(k => v[k] != null).length : 0;
+  if (v && v.per === 'servingOnly') {
+    mktMsg(tr('בדף הזה הערכים הם למנה שלמה ולא ל-100 גרם, ולא כתוב בו כמה המנה שוקלת. נסה דף של מוצר בודד, או הקלד את הערכים.', "On this page the values are for a whole serving, not per 100 g, and it doesn't say how much the serving weighs. Try a single product's page, or type the values."));
+    return;
+  }
   if (!v || have < 3) {
     mktMsg(tr('לא מצאתי בדף הזה טבלת ערכים תזונתיים. פתח את הדף של המוצר עצמו (אם הטבלה בלשונית סגורה, פתח אותה) ונסה שוב.', "I couldn't find a nutrition table on this page. Open the product's own page (open the tab with the table if it's closed) and try again."));
     return;
   }
   mktCloseWeb();
-  MKT.vals = { n: v.name || MKT.q, b: mktSiteName(v.host || MKT.site), site: v.host || MKT.site, url: v.url || '', k: v.k, p: v.p, c: v.c, f: v.f, g: v.g || null, missing: 4 - have, conv: v.per === 'serving' && v.g ? v.g : 0 };
+  MKT.vals = { n: v.name || MKT.q, b: mktSiteName(v.host || MKT.site), site: v.host || MKT.site, url: v.url || '', k: v.k, p: v.p, c: v.c, f: v.f, g: v.g || null, missing: 4 - have, conv: v.per === 'serving' && v.g ? v.g : 0, sure: !!v.sure };
   MKT.step = 'confirm';
   replaceSheetBody('market', mktHtml());
 };
 window.onWebClosed = () => { MKT.open = false; };
+/** Calories far from 4·protein + 4·carbs + 9·fat: a sign that a number was read wrong (fibre, polyols and alcohol explain a smaller gap). */
+function mktOdd(v) {
+  if (!v || v.k == null || v.p == null || v.c == null || v.f == null) return false;
+  const est = 4 * v.p + 4 * v.c + 9 * v.f;
+  return Math.abs(est - v.k) > 50 && Math.abs(est - v.k) / Math.max(v.k, est) > 0.35;
+}
 
 /** How many grams one unit weighs: the label's serving, else what the food already used. */
 function mktDefaultG() {
@@ -463,7 +473,8 @@ function mktConfirmHtml() {
     ${v.how ? `<div class="small ${v.missing ? 'warn-t' : 'muted'}">${v.missing === 4 ? (v.how === 'lens' ? tr('לא מצאתי ערכים בטקסט שהעתקת. ב-Lens בחר את כל הטבלה, או הקלד את הערכים.', "I couldn't find values in the copied text. In Lens select the whole table, or type the values.") : tr('לא מצאתי ערכים בתמונה. אפשר להקליד אותם, או לצלם שוב רק את הטבלה, ישר ובאור טוב.', "I couldn't find values in the photo. Type them, or photograph just the table again, straight and in good light.")) : (v.how === 'gemini' ? tr('הערכים נקראו מהתמונה עם Gemini.', 'Values read from the photo with Gemini.') : v.how === 'lens' ? tr('הערכים נמצאו בטקסט שהעתקת מ-Lens.', 'Values found in the text you copied from Lens.') : tr('הערכים נקראו מהתמונה בטלפון.', 'Values read from the photo on the phone.')) + ' ' + (v.missing ? tr('חלק חסרים, השלם אותם מהתווית.', 'Some are missing; fill them in from the label.') : tr('בדוק שהם כמו בתווית, בעמודה של 100 גרם.', 'Check they match the label, in the 100 g column.'))}</div>
     ${v.how === 'ocr' && MKT.gemErr ? `<div class="small warn-t">${tr(`Gemini לא הצליח (${esc(MKT.gemErr)}), אז הטלפון קרא את התמונה בעצמו.`, `Gemini didn't manage (${esc(MKT.gemErr)}), so the phone read the photo itself.`)}</div>` : ''}
     ${v.raw ? `<details class="small"><summary>${tr('הטקסט שזוהה בתמונה', 'Text found in the photo')}</summary><pre class="rawocr">${esc(v.raw)}</pre></details>` : ''}`
-    : v.missing ? `<div class="small warn-t">${tr('לא מצאתי בדף את כל הערכים. השלם את החסר מהתווית.', "Not every value was on the page. Fill in what's missing from the label.")}</div>` : v.url ? `<div class="small muted">${tr(`הערכים נקראו מהאתר ${esc(v.site)}. כדאי לוודא שהם ל-100 גרם.`, `Values read from ${esc(v.site)}. Check that they are per 100 g.`)}</div>` : ''}
+    : v.missing ? `<div class="small warn-t">${tr('לא מצאתי בדף את כל הערכים. השלם את החסר מהתווית.', "Not every value was on the page. Fill in what's missing from the label.")}</div>` : v.url ? (v.sure ? `<div class="small muted">${icon('check', 14)} ${tr(`הערכים נקראו מהאתר ${esc(v.site)}, מהטבלה של 100 גרם.`, `Values read from ${esc(v.site)}, from its per-100 g table.`)}</div>` : `<div class="small warn">${tr(`הערכים נקראו מהאתר ${esc(v.site)}, אבל בדף לא כתוב שהם ל-100 גרם. בדוק מול האריזה לפני השמירה.`, `Values read from ${esc(v.site)}, but the page doesn't say they are per 100 g. Check against the pack before saving.`)}</div>`) : ''}
+    ${mktOdd(v) ? `<div class="small warn">${tr('הקלוריות לא מסתדרות עם החלבון, הפחמימות והשומן שנקראו. ייתכן שאחד המספרים נקרא לא נכון: בדוק מול הדף או האריזה.', "The calories don't add up with the protein, carbs and fat that were read. One of the numbers may be wrong: check against the page or the pack.")}</div>` : ''}
     ${v.conv ? `<div class="small warn">${tr(`באתר הערכים הם למנה של ${v.conv} גרם, אז הם הומרו ל-100 גרם. כדאי לבדוק.`, `The site gives the values per serving of ${v.conv} g, so they were converted to 100 g. Worth checking.`)}</div>` : ''}
     <label class="field"><span>${tr('שם המוצר', 'Product name')}</span><input type="text" data-on="mktVal" data-k="n" value="${esc(v.n || '')}"></label>
     <div class="small muted" style="margin-bottom:-4px">${tr('ל-100 גרם', 'Per 100 g')}</div>

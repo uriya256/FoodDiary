@@ -3,7 +3,9 @@
  * usually the manufacturer's product page. The app runs this inside that page when you tap
  * "use the values on this page"; it returns JSON text:
  * { ok, k, p, c, f, g, per, name, host, url }  (ok = all four values were found; g = serving size in grams, if written;
- * per = 'serving' when the page gave the values per serving only, like an American label, and they were turned into 100 g).
+ * per = 'serving' when the page gave the values per serving only, like an American label, and they were turned into 100 g;
+ * per = 'servingOnly' when they are per serving and the page gives no serving weight: then no values are returned;
+ * sure = the page itself says the values are per 100 g).
  * Loaded in the app itself (window.__FD_LABEL_API set first), it only adds window.FDLabel.fromText(text),
  * which reads the same values from the text of a photographed label.
  */
@@ -68,14 +70,40 @@
     if (KJ.test(lab) && !/קלורי|kcal|קק/i.test(lab)) return Math.round(num(n[1]) / 4.184);
     return num(n[1]);
   }
+  // "about 99 kcal in a slice", "113 kcal per 30g serving": calories of a piece, not the table's energy row
+  var ENERGY_ROW = /(אנרג|energy|ערך\s*קלורי)/i;
+  var PER_UNIT = /(בפרוסה|לפרוסה|ליחידה|ביחידה|בכוס|בשקית|בגביע|למנה|per\s*(?:slice|serving|portion|bar|piece|cup|pack))/i;
+  /** kJ only on this line ("ENERGY 1604kJ"), and the kcal on the next one, in a row without a name ("378kcal", "- 378 kcal"). */
+  function kcalBelow(lines, i) {
+    for (var j = 1; j <= 2 && i + j < lines.length; j++) {
+      var nx = lines[i + j];
+      if (!/^[\s\-–—|]*\d/.test(nx)) break;
+      var e = nx.match(KCAL_AFTER);
+      if (e) return num(e[1]);
+    }
+    return null;
+  }
+  function kjOnly(text) { return KJ.test(text) && !/kcal|קק["״'׳]?ל|קלורי/i.test(text); }
   function find(lines, key) {
+    // energy: the row named "energy" first; a line that only says "calories" (maybe of one slice) is the second choice
+    if (key === 'k') {
+      var first = findIn(lines, key, function (l) { return ENERGY_ROW.test(l); });
+      return first != null ? first : findIn(lines, key, function (l) { return !PER_UNIT.test(l); });
+    }
+    return findIn(lines, key, null);
+  }
+  function findIn(lines, key, want) {
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       var m = line.match(LABELS[key]);
       if (!m || skip(key, line, m)) continue;
+      if (want && !want(line)) continue;
       var end = m.index + m[0].length;
       var v = null;
-      if (key === 'k') v = energy(line, end);
+      if (key === 'k') {
+        v = energy(line, end);
+        if (v != null && kjOnly(line)) { var kb = kcalBelow(lines, i); if (kb != null) v = kb; }
+      }
       else { var n = line.slice(end).match(NUM); if (n) v = num(n[1]); }
       // the number before the name, on the same line: "579 אנרגיה (קלוריות)"
       if (v == null) { var b = line.slice(0, m.index).match(/(\d+(?:[.,]\d+)?)\s*$/); if (b) v = num(b[1]); }
@@ -114,18 +142,26 @@
   }
   /** A real table whose header names a "100 g" column (ל-100 גרם, 100 מ"ל, Per 100 g, or just 100):
    *  the values from that column, also when the serving column comes first. */
+  var SERV_COL = /(למנה|^\s*מנה|per\s*(?:serving|portion|pack|bar|slice)|^\s*serving)/i;
+  /** A table whose header names only a serving column ("למנה", "Per serving") and no "100 g" one: its values
+   *  are per serving. They come back marked servingOnly; the caller turns them into 100 g or refuses them. */
   function fromTables() {
-    var best = {};
+    var best = {}, serving = null;
     var tables = document.getElementsByTagName('table');
     for (var t = 0; t < tables.length; t++) {
       var rows = tables[t].rows;
       if (!rows || rows.length < 3) continue;
-      var col = -1;
+      var col = -1, scol = -1;
       for (var r = 0; r < rows.length && r < 5 && col < 0; r++) {
         var cs = rows[r].cells;
         if (!cs.length || ROW.test(cellText(cs[0]))) continue; // a row of values, not the header
-        for (var c = 1; c < cs.length; c++) if (COL100.test(cellText(cs[c]))) { col = c; break; }
+        for (var c = 1; c < cs.length; c++) {
+          if (COL100.test(cellText(cs[c]))) { col = c; break; }
+          if (scol < 0 && SERV_COL.test(cellText(cs[c]))) scol = c;
+        }
       }
+      var only = col < 1 && scol >= 1;
+      if (only) col = scol;
       if (col < 1) continue;
       var o = {};
       for (var r2 = 0; r2 < rows.length; r2++) {
@@ -138,13 +174,19 @@
           var m = name.match(LABELS[key]);
           if (!m || skip(key, name, m)) continue;
           var v = cellValue(key, name, m, cellText(cells[col]));
+          // "ENERGY | 1604kJ" and the kcal in the next row, whose name is empty or "-"
+          if (key === 'k' && v != null && kjOnly(name + ' ' + cellText(cells[col])) && r2 + 1 < rows.length) {
+            var nc = rows[r2 + 1].cells;
+            if (nc.length > col && /^[\s\-–—]*$/.test(cellText(nc[0]))) { var e2 = cellText(nc[col]).match(KCAL_AFTER); if (e2) v = num(e2[1]); }
+          }
           if (v != null && isFinite(v)) o[key] = v;
         }
       }
+      if (only) { if (!serving && count(o) >= 3) { o.servingOnly = true; serving = o; } continue; }
       if (good(o)) return o;
       if (count(o) > count(best)) best = o;
     }
-    return best;
+    return count(best) >= 3 ? best : (serving || best);
   }
 
   // names of every row a nutrition table may have, so a table read column by column can be matched up
@@ -185,8 +227,9 @@
     var all = (document.body ? document.body.innerText : '');
     var lines = linesOf(all);
     var a = fromTables(); // a table with a "100 g" column: that column
-    var col100 = good(a);
-    if (!col100) {
+    var servingOnly = !!a.servingOnly;
+    var col100 = !servingOnly && good(a);
+    if (!col100 && !servingOnly) {
       var t1 = read(lines);
       if (count(t1) >= count(a)) a = t1;
       if (!good(a)) {
@@ -199,10 +242,17 @@
     // values per serving only (an American label: "Amount per serving", "% Daily Value"): turned into 100 g
     var per = '';
     var sec = section(lines).join('\n');
-    if (!col100 && g > 0 && g < 1000 && PERSERV.test(sec) && !HAS100.test(sec)) {
-      ['k', 'p', 'c', 'f'].forEach(function (k) { if (a[k] != null) a[k] = Math.round(a[k] * 1000 / g) / 10; });
-      per = 'serving';
+    if (servingOnly || (!col100 && PERSERV.test(sec) && !HAS100.test(sec))) {
+      if (g > 0 && g < 1000) {
+        ['k', 'p', 'c', 'f'].forEach(function (k) { if (a[k] != null) a[k] = Math.round(a[k] * 1000 / g) / 10; });
+        per = 'serving';
+      } else if (servingOnly) {
+        // per serving, and the page doesn't say how much a serving weighs: these are not values per 100 g
+        a = {}; per = 'servingOnly';
+      }
     }
+    // whether the page itself says the values are per 100 g (a "100 g" column, or "per 100 g" by the table)
+    var sure = col100 || per === 'serving' || HAS100.test(sec);
     ['p', 'c', 'f'].forEach(function (k) { if (a[k] != null && (a[k] < 0 || a[k] > 100)) a[k] = null; });
     if (a.k != null && (a.k <= 0 || a.k >= 950)) a.k = null;
     var h1 = document.querySelector('h1');
@@ -210,7 +260,7 @@
     var name = (h1 && h1.textContent.trim()) || (og && og.getAttribute('content')) || document.title || '';
     name = name.replace(/\s+/g, ' ').split(/\s[|–—-]\s/)[0].trim().slice(0, 80);
     return JSON.stringify({
-      ok: good(a), k: a.k, p: a.p, c: a.c, f: a.f, g: g, per: per,
+      ok: good(a), k: a.k, p: a.p, c: a.c, f: a.f, g: g, per: per, sure: sure,
       name: name, host: location.hostname.replace(/^www\./, ''), url: location.href,
     });
   } catch (e) {
