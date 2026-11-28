@@ -258,6 +258,7 @@ function nutDayHtml() {
     h += mohHtml(t0, false, go ? tr('עד עכשיו', 'So far') : S.date === todayISO() ? tr('היום', 'Today') : tr('ביום הזה', 'That day'));
     if (go) h += dayBalance(t0, S.date).hint;
   }
+  h += nutAccuracyHtml(day);
   for (const m of MEALS) {
     const items = day ? day.meals[m] : [];
     if (!items.length) continue;
@@ -266,7 +267,7 @@ function nutDayHtml() {
     for (const it of items) {
       const x = itemN(it);
       const r = resolveFood(it.name);
-      const flag = x.unknown ? `<span class="bal off">${tr('בלי ערכים', 'No values')}</span>` : x.guess ? `<span class="bal near">${tr('הערכה גסה', 'Rough guess')}</span>` : '';
+      const flag = x.unknown ? `<span class="bal off">${tr('בלי ערכים', 'No values')}</span>` : x.guess ? `<span class="bal near">${tr('הערכה גסה', 'Rough guess')}</span>` : nutNoAmount(it) ? `<span class="bal soft">${tr('בלי כמות', 'No amount')}</span>` : '';
       h += `<button class="li" data-act="openNutEdit" data-name="${esc(r ? r.name : it.name)}">
         <span class="grow"><span class="t">${esc(P.formatItem(it, { short: true }))}</span>${(() => { const pr = prodOf(it); return pr ? `<br><span class="s">${icon('globe', 13)} ${prodLabel(pr)}</span>` : ''; })()}<br><span class="s">${x.unknown ? tr('הקש כדי להוסיף ערכים', 'Tap to add values') : `${tr('חלבון', 'Protein')} ${gr(x.p)} · ${tr('פחמימות', 'Carbs')} ${gr(x.c)} · ${tr('שומן', 'Fat')} ${gr(x.f)} ${tr('ג׳', 'g')} · ≈${Math.round(x.g)} ${tr('ג׳', 'g')}`}</span></span>
         ${flag}<b class="kcal">${x.unknown ? '–' : kc(x.k)}</b></button>`;
@@ -274,6 +275,23 @@ function nutDayHtml() {
     h += `</div>`;
   }
   return h + `</div><footer><button class="btn primary big block" data-act="closeSheet">${tr('סגירה', 'Close')}</button></footer>`;
+}
+
+/** An item counted by the app's usual portion, because no amount was written. */
+function nutNoAmount(it) { return it.qty == null && !it.unit; }
+/** What makes the day's numbers less exact, and what to do about it. */
+function nutAccuracyHtml(day) {
+  if (!hasFood(day)) return '';
+  const items = MEALS.flatMap(m => day.meals[m] || []);
+  const rough = items.filter(it => { const x = itemN(it); return x.unknown || x.guess; }).length;
+  const noAmt = items.filter(nutNoAmount).length;
+  if (!rough && !noAmt) return `<div class="small muted">${icon('check', 14)} ${tr('לכל המאכלים היום יש כמות וערכים.', 'Every food today has an amount and values.')}</div>`;
+  const canAi = typeof nutAiOn === 'function' && !!aiSet().key;
+  return `<div class="mktphoto">
+    <div class="section-t" style="margin:0">${tr('כדי שהחישוב יהיה מדויק יותר', 'To make the numbers more exact')}</div>
+    ${rough ? `<div class="small">${tr(`${rough} מאכלים נספרים לפי הערכה גסה או בלי ערכים.`, `${rough} foods are counted by a rough guess or have no values.`)}</div>${canAi ? `<button class="btn block" data-act="nutAiDay">${icon('sparkle', 18)}${tr('להשלים ערכים עם Gemini', 'Fill in values with Gemini')}</button>` : `<div class="small muted">${tr('לחיצה על המאכל מאפשרת להזין את הערכים שלו. עם מפתח Gemini (מהצ׳אט) האפליקציה משלימה אותם לבד.', 'Tap the food to enter its values. With a Gemini key (from the chat) the app fills them in by itself.')}</div>`}` : ''}
+    ${noAmt ? `<div class="small">${tr(`${noAmt} מאכלים נרשמו בלי כמות, ונספרים כמנה רגילה. הכי מדויק לכתוב משקל: "150 גרם אורז".`, `${noAmt} foods were logged without an amount and count as a usual portion. Most exact is a weight: "150 g rice".`)}</div>` : ''}
+  </div>`;
 }
 
 /* ---------- food value editor ---------- */
@@ -292,7 +310,7 @@ function nutEditHtml() {
   const per = NUTED.mode === 'serv' ? g / 100 : 1;
   const v = (x) => Math.round(x * per * 10) / 10;
   const ux = db.nut && db.nut[r.name];
-  const srcTxt = ux && ux.prod ? `${icon('globe', 15)} ${tr('לפי המוצר', 'From the product')} ${prodLabel(ux.prod)}` : cur.src === 'user' ? tr('ערכים שהזנת', 'Your values') : cur.src === 'db' ? tr('ערכים מובנים (ממוצע)', 'Built-in values (average)') : cur.src === 'cat' ? tr(`הערכה גסה לפי הקטגוריה "${catLabel(r.cat)}"`, `Rough guess from the category "${catLabel(r.cat)}"`) : tr('אין ערכים', 'No values');
+  const srcTxt = ux && ux.prod ? `${icon('globe', 15)} ${tr('לפי המוצר', 'From the product')} ${prodLabel(ux.prod)}` : ux && ux.ai ? tr('ערכים טיפוסיים מ-Gemini (אפשר לתקן)', 'Typical values from Gemini (you can correct them)') : cur.src === 'user' ? tr('ערכים שהזנת', 'Your values') : cur.src === 'db' ? tr('ערכים מובנים (ממוצע)', 'Built-in values (average)') : cur.src === 'cat' ? tr(`הערכה גסה לפי הקטגוריה "${catLabel(r.cat)}"`, `Rough guess from the category "${catLabel(r.cat)}"`) : tr('אין ערכים', 'No values');
   const field = (k, label) => `<label class="field grow"><span>${label}</span><input class="gnum" type="number" inputmode="decimal" min="0" step="any" data-nut="${k}" value="${cur.src ? v(cur[k]) : ''}"></label>`;
   return sheetHead(esc(r.name)) + `<div class="body">
     <div class="small muted">${srcTxt}</div>
@@ -334,6 +352,7 @@ function nutSettingsHtml() {
       </div>
       <div class="small muted" id="nutPctMsg"></div>
       ${!moh && n.target.f < 20 ? `<div class="small muted">${tr('לרוב ממליצים על 20%–35% מהקלוריות משומן.', 'Guidelines usually suggest 20–35% of calories from fat.')}</div>` : ''}
+      <div class="row between"><span>${tr('להשלים עם Gemini ערכים של מאכלים שהאפליקציה לא מכירה', "Fill in values of foods the app doesn't know with Gemini")}<br><span class="small muted">${aiSet().key ? tr('שם המאכל נשלח ל-Google. בלי זה מאכל כזה נספר לפי הערכה גסה.', "The food's name is sent to Google. Without this such a food is a rough guess.") : tr('צריך מפתח Gemini (מגדירים בצ׳אט).', 'Needs a Gemini key (set it up in the chat).')}</span></span>${sw('nutAi', n.ai !== false, tr('השלמת ערכים עם Gemini', 'Fill in values with Gemini'))}</div>
       <button class="btn" data-act="openFoods">${icon('list', 18)}${tr('תיקון ערכים של מאכלים', 'Correct food values')}</button>
       ${choicesHtml()}
       <p class="small muted" style="margin:0">${tr('המספרים הם הערכה לפי ערכים ממוצעים, לא שקילה. מאכל בלי כמות נספר כאחד, ומאכל שכתבת עם "גרם" נספר לפי המשקל שכתבת.', 'The numbers are estimates from average values, not weighing. A food without an amount counts as one, and foods written in grams count by the weight you wrote.')}</p>

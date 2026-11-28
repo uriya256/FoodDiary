@@ -6,10 +6,10 @@
  * typical values per 100 g, so their calories count too. Loaded after market.js, before app.js.
  * ========================================================================== */
 
-const PLATE = { meal: 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '', status: '', ask: null, t0: 0, tick: 0 };
+const PLATE = { meal: 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '', status: '', ask: null, t0: 0, tick: 0, hint: '', precise: false };
 
 function openPlate(meal) {
-  Object.assign(PLATE, { meal: meal || ADD.meal || 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '' });
+  Object.assign(PLATE, { meal: meal || ADD.meal || 'lunch', step: 'start', img: '', text: '', vals: {}, dish: {}, reading: false, err: '', note: '', hint: '', precise: false });
   openSheet('plate', plateHtml(), { full: true, title: tr('מה יש בצלחת?', "What's on the plate?"), onClose: plateStop });
 }
 /** Stops a question that is still on its way (the window closed, or "cancel"). */
@@ -25,7 +25,7 @@ function plateHtml() {
   const pic = PLATE.img ? `<img class="plateimg" src="data:image/jpeg;base64,${PLATE.img}" alt="${tr('התמונה של הארוחה', 'The photo of the meal')}">` : '';
   if (PLATE.reading) {
     return head + `<div class="body">${pic}
-      <div class="row" style="gap:10px"><span class="spin"></span><span class="grow"><span id="plateStat">${esc(PLATE.status || tr('Gemini מסתכל על הצלחת…', 'Gemini is looking at the plate…'))}</span> <span class="muted" id="plateSec" dir="ltr">${plateSecText()}</span></span></div>
+      <div class="row" style="gap:10px"><span class="spin"></span><span class="grow"><span id="plateStat">${esc(PLATE.status || (PLATE.precise ? tr('Gemini בודק את הצלחת לעומק…', 'Gemini is checking the plate carefully…') : tr('Gemini מסתכל על הצלחת…', 'Gemini is looking at the plate…')))}</span> <span class="muted" id="plateSec" dir="ltr">${plateSecText()}</span></span></div>
       <button class="btn block" data-act="plateCancel">${icon('x', 18)}${tr('ביטול', 'Cancel')}</button></div>`;
   }
   if (PLATE.step === 'result') return head + plateResultHtml(pic);
@@ -65,7 +65,12 @@ function plateResultHtml(pic) {
     <label class="field"><span>${tr('מה יש בצלחת (מאכל בכל שורה, אפשר לתקן)', "What's on the plate (a food on each line; you can fix it)")}</span>
       <textarea class="note" rows="${rows}" data-on="plateText" autocomplete="off">${esc(PLATE.text)}</textarea></label>
     <div id="plateLive">${plateLiveHtml()}</div>
-    <div class="small muted">${tr('הכמויות הן הערכה של Gemini לפי התמונה. כדאי לבדוק אותן, במיוחד רטבים ושמן שלא רואים.', "The amounts are Gemini's estimate from the photo. Worth checking, especially sauces and oil you can't see.")}</div>
+    <div class="small muted">${tr('המשקלים הם הערכה של Gemini לפי התמונה. אם שקלת משהו או שאתה יודע כמה היה, תקן את המספר בשורה שלו.', "The weights are Gemini's estimate from the photo. If you weighed something or know how much there was, fix the number on its line.")}</div>
+    ${PLATE.precise ? '' : `<div class="mktphoto">
+      <div class="section-t" style="margin:0">${icon('sparkle', 16)} ${tr('לא נראה מדויק?', "Doesn't look right?")}</div>
+      <input class="search" type="text" data-on="plateHint" value="${esc(PLATE.hint)}" placeholder="${tr('פרט שיעזור (לא חובה): צלחת קטנה, מטוגן בשמן…', 'A detail that helps (optional): small plate, fried in oil…')}" autocomplete="off">
+      <button class="btn block" data-act="platePrecise">${tr('בדיקה מדויקת יותר (לוקחת יותר זמן)', 'A more careful check (takes longer)')}</button>
+    </div>`}
   </div>
   <footer><button class="btn" data-act="plateAgain">${icon('camera', 18)}${tr('צילום אחר', 'Another photo')}</button><button class="btn primary grow" data-act="plateAdd">${icon('plus', 18)}${tr(`הוספה ל${meal}`, `Add to ${meal.toLowerCase()}`)}</button></footer>`;
 }
@@ -90,15 +95,16 @@ function plateLiveHtml() {
   if (!items.length) return `<div class="small muted">${tr('אין עדיין מה להוסיף.', 'Nothing to add yet.')}</div>`;
   const show = typeof nutOn === 'function' && nutOn();
   const user = plateUser(items);
-  let sum = 0;
+  const sum = { k: 0, p: 0, c: 0, f: 0 };
   const chips = items.map(it => {
     const n = show ? NU.itemNut(it, (t) => (user[t] && !plateKnown(t) ? { name: t, cat: catOf(t) } : resolveFood(t)), user) : null;
-    if (n) sum += n.k;
+    if (n) { sum.k += n.k; sum.p += n.p; sum.c += n.c; sum.f += n.f; }
     const k = n && !n.unknown ? ` · ${kc(Math.round(n.k))}` : '';
     return `<span class="chip sel">${esc(P.formatItem(it))}${k}</span>`;
   }).join('');
+  const r = (x) => Math.round(x);
   return `<div class="preview"><span class="small muted">${tr('יתווסף:', 'Will be added:')}</span><div class="chips">${chips}</div>
-    ${show && sum > 0 ? `<div class="small" style="font-weight:600">${tr(`בערך ${kc(Math.round(sum))} קלוריות`, `About ${kc(Math.round(sum))} calories`)}</div>` : ''}</div>`;
+    ${show && sum.k > 0 ? `<div class="small" style="font-weight:600">${tr(`בערך ${kc(r(sum.k))} קלוריות`, `About ${kc(r(sum.k))} calories`)} <span class="muted" style="font-weight:400">· ${tr('חלבון', 'Protein')} ${r(sum.p)} · ${tr('פחמימות', 'Carbs')} ${r(sum.c)} · ${tr('שומן', 'Fat')} ${r(sum.f)} ${tr('ג׳', 'g')}</span></div>` : ''}</div>`;
 }
 /** db.nut with Gemini's values for the foods the app doesn't know yet. */
 function plateUser(items) {
@@ -129,7 +135,7 @@ const PLATE_SCHEMA = {
           name: { type: 'STRING' }, qty: { type: 'NUMBER', nullable: true }, unit: { type: 'STRING', nullable: true }, grams: { type: 'NUMBER', nullable: true },
           k: { type: 'NUMBER', nullable: true }, p: { type: 'NUMBER', nullable: true }, c: { type: 'NUMBER', nullable: true }, f: { type: 'NUMBER', nullable: true },
         },
-        required: ['name'],
+        required: ['name', 'grams'],
       },
     },
     note: { type: 'STRING' },
@@ -141,7 +147,7 @@ function plateNames() {
   const en = LANG === 'en';
   return Object.keys(BASE.dict).filter(n => en ? /^[a-z]/i.test(n) : /^[א-ת]/.test(n));
 }
-function platePrompt() {
+function platePrompt(hint) {
   const en = LANG === 'en';
   const units = en ? 'slices, cups, tablespoons, teaspoons, pieces, bowls, eggs, cans, bottles' : FD.UNIT_LIST.filter(u => u !== 'גרם').join(', ');
   return [
@@ -149,10 +155,10 @@ function platePrompt() {
     `name: when one of these foods fits, write exactly its name: ${plateNames().join(', ')}.`,
     'Otherwise a short, common name. A mixed dish is one food (shakshuka, a tuna sandwich, a slice of pizza); foods that lie separately on the plate are separate foods (schnitzel, rice, salad).',
     `qty and unit: how much there is. Things that are counted: the count, with unit null for whole items (1 schnitzel, 2 eggs, 1 apple) or one of these units: ${units}. Foods that are not counted (rice, pasta, salad, meat, cooked dishes, spreads on bread): the weight in grams, unit "${en ? 'g' : 'גרם'}". Estimate from the plate, the cutlery and usual portion sizes.`,
-    'grams: about how many grams of this food are on the plate.',
-    'k, p, c, f: typical kcal, protein, carbohydrates and fat in grams, per 100 g of that food as served.',
+    'grams: for every food, your best estimate of how many grams of it are on the plate (the edible part, as served). Work it out from the size of the food against the plate (a dinner plate is about 27 cm across, a side plate about 20 cm), the cutlery, a glass or a hand, and from how thick or how high the food lies. Do not round to "typical portion" numbers when the photo shows more or less.',
+    'k, p, c, f: kcal, protein, carbohydrates and fat in grams per 100 g of that food as served, from standard food composition tables. For fried, breaded or sautéed food the values include the oil it took in.',
     `Do not list the plate, cutlery, napkins or decorations; sauces and oil only when you can see them. If there is no food in the photo, return an empty list and say in note${en ? '' : ' (in Hebrew)'} what the photo shows.`,
-  ].join('\n');
+  ].concat(hint ? [`The person who ate it adds: "${String(hint).replace(/["\n]/g, ' ').slice(0, 200)}". Take it into account.`] : []).join('\n');
 }
 /** Gemini's foods -> lines the diary understands ("150 גרם אורז"), the lines that are one dish, and the values
  *  per 100 g (with the weight of one piece or serving) for foods the app may not know. */
@@ -176,7 +182,17 @@ function plateFromAnswer(v) {
       line = unit ? `${qs} ${unit} ${name}` : (q === 1 ? name : `${qs} ${name}`);
     }
     // written the app's way when it is one food the app reads ("2 פרוסות לחם כוסמין"); else as it is, one dish
-    const parsed = P.parseItems(line, lex());
+    let parsed = P.parseItems(line, lex());
+    const g0 = mktNum(x.grams);
+    // the weight seen in the photo counts, not the app's usual piece: when they differ by more than a quarter
+    // (a big schnitzel, a small pita), the food is written in grams
+    if (g0 > 0 && !gram.test(unit) && parsed.length === 1 && plateKnown(parsed[0].name)) {
+      const appG = NU.itemNut(parsed[0], resolveFood, db.nut || {}).g;
+      if (appG > 0 && Math.abs(appG - g0) / g0 > 0.25) {
+        line = `${Math.max(5, Math.round(g0 / 5) * 5)} ${LANG === 'en' ? 'g' : 'גרם'} ${name}`;
+        parsed = P.parseItems(line, lex());
+      }
+    }
     if (parsed.length === 1) line = P.formatItem(parsed[0]);
     else if (parsed.length > 1) dish[line] = name;
     lines.push(line);
@@ -213,8 +229,13 @@ window.onFoodPhoto = (b64, status) => {
     plateRefresh();
     return;
   }
+  PLATE.hint = '';
+  plateAsk(b64, false);
+};
+/** Sends the photo. precise: a careful check (more thinking, full detail, the user's hint), slower. */
+function plateAsk(b64, precise) {
   plateStop();
-  Object.assign(PLATE, { img: b64, step: 'start', text: '', vals: {}, dish: {}, err: '', note: '', status: '', reading: true, t0: Date.now() });
+  Object.assign(PLATE, { img: b64, step: 'start', text: '', vals: {}, dish: {}, err: '', note: '', status: '', reading: true, t0: Date.now(), precise: !!precise });
   plateRefresh();
   PLATE.tick = setInterval(() => {
     const e = $('#plateSec');
@@ -222,7 +243,7 @@ window.onFoodPhoto = (b64, status) => {
     e.textContent = plateSecText();
   }, 1000);
   PLATE.ask = aiPhotoAsk({
-    b64, prompt: platePrompt(), schema: PLATE_SCHEMA, res: 'MEDIA_RESOLUTION_MEDIUM',
+    b64, prompt: platePrompt(precise ? PLATE.hint : ''), schema: PLATE_SCHEMA, res: 'MEDIA_RESOLUTION_MEDIUM', precise: !!precise,
     parse: plateParse,
     status(t) { PLATE.status = t; const e = $('#plateStat'); if (e) e.textContent = t; },
     done(r) {
@@ -244,7 +265,7 @@ window.onFoodPhoto = (b64, status) => {
       plateRefresh();
     },
   });
-};
+}
 /** A photo chosen in the browser / the Windows app: made smaller first. */
 function plateReadFile(file) {
   if (!file) return;
@@ -268,7 +289,8 @@ const PLATE_ACT = {
   plateGal() { if (A && A.photo) A.photo('food', 'gallery'); else { const f = $('#plateFile'); if (f) { f.removeAttribute('capture'); f.click(); } } },
   plateAgain() { plateStop(); Object.assign(PLATE, { step: 'start', img: '', text: '', vals: {}, dish: {}, err: '', note: '' }); plateRefresh(); },
   plateCancel() { plateStop(); PLATE.err = ''; plateRefresh(); },
-  plateRetry() { if (PLATE.img) window.onFoodPhoto(PLATE.img, 'ok'); },
+  plateRetry() { if (PLATE.img) plateAsk(PLATE.img, PLATE.precise); },
+  platePrecise() { const h = $('#sheets [data-on="plateHint"]'); if (h) PLATE.hint = h.value.trim(); if (PLATE.img) plateAsk(PLATE.img, true); },
   plateToChat() { while (sheetStack.length) closeSheet(); S.tab = 'chat'; render({ anim: true }); },
   plateAdd() {
     const box = $('#sheets [data-on="plateText"]');
@@ -279,7 +301,7 @@ const PLATE_ACT = {
     let learned = false;
     for (const it of items) {
       const v = PLATE.vals[nk(it.name)];
-      if (v && !plateKnown(it.name)) { db.nut = db.nut || {}; db.nut[it.name] = Object.assign({ gk: 'serving' }, v); learned = true; }
+      if (v && !plateKnown(it.name)) { db.nut = db.nut || {}; db.nut[it.name] = Object.assign({ gk: 'serving', ai: true }, v); learned = true; }
     }
     if (learned && typeof nutInvalidate === 'function') nutInvalidate();
     const meal = PLATE.meal;
@@ -291,7 +313,110 @@ const PLATE_ACT = {
 };
 const PLATE_ON = {
   plateText(el) { PLATE.text = el.value; const l = $('#plateLive'); if (l) l.innerHTML = plateLiveHtml(); },
+  plateHint(el) { PLATE.hint = el.value; },
 };
 const PLATE_FILE_ON = {
   plateFile(el) { const f = el.files && el.files[0]; el.value = ''; plateReadFile(f); },
 };
+
+/* =============================================================================
+ * Values for foods the app doesn't know. Without this such a food is counted by a rough guess from its
+ * category (or not at all). With a Gemini key the app asks once for the food's typical values per 100 g and
+ * the weight of one serving, keeps them like values the user typed (marked ai), and counts by them from then on.
+ * ========================================================================== */
+const NUTAI = { busy: false, tried: new Set() };
+const NUTAI_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: { name: { type: 'STRING' }, k: { type: 'NUMBER', nullable: true }, p: { type: 'NUMBER', nullable: true }, c: { type: 'NUMBER', nullable: true }, f: { type: 'NUMBER', nullable: true }, g: { type: 'NUMBER', nullable: true } },
+        required: ['name', 'k'],
+      },
+    },
+  },
+  required: ['items'],
+};
+function nutAiOn() { return !!aiSet().key && nutOn() && nutSet().ai !== false; }
+/** Whether a food is counted by a rough guess (its category) or not at all. */
+function nutAiNeeds(name) {
+  if (db.nut && db.nut[name]) return false;
+  const r = resolveFood(name);
+  if (!r) return true;
+  const n = NU.nutFor(r.name, r.cat, db.nut || {});
+  return !n || n.src === 'cat';
+}
+/** The foods of these items (and what comes "with" them) that have no real values yet. */
+function nutAiNames(items) {
+  const out = [];
+  for (const it of items || []) for (const nm of [it.name].concat(it.with || [])) {
+    const name = String(nm || '').trim();
+    if (name && !it.amb && !out.includes(name) && nutAiNeeds(name)) out.push(name);
+  }
+  return out;
+}
+/** Asks Gemini for the values of these foods and keeps them. cb(how many were filled, why not). */
+function nutAiFill(names, cb) {
+  names = names.filter(n => !NUTAI.tried.has(n)).slice(0, 20);
+  if (!names.length || NUTAI.busy) { if (cb) cb(0, ''); return; }
+  NUTAI.busy = true;
+  names.forEach(n => NUTAI.tried.add(n));
+  const prompt = [
+    'For each food name below (as a person wrote it in a food diary, mostly Israeli food, in Hebrew or English) give its typical nutrition values per 100 g as it is eaten (cooked or prepared), from standard food composition tables:',
+    'k = kcal, p = protein g, c = carbohydrates g, f = fat g, and g = the weight in grams of one piece or one usual serving of it.',
+    'name: exactly as written below. If a name is not a food or you do not know it, give k = null.',
+    names.map(n => '- ' + n).join('\n'),
+  ].join('\n');
+  aiPhotoAsk({
+    prompt, schema: NUTAI_SCHEMA,
+    parse(out) {
+      let v = null;
+      try { v = JSON.parse(out.slice(out.search(/[[{]/), Math.max(out.lastIndexOf('}'), out.lastIndexOf(']')) + 1)); } catch (e) { return null; }
+      const list = Array.isArray(v) ? v : v && v.items;
+      return Array.isArray(list) ? list : null;
+    },
+    status() { },
+    done(list) {
+      NUTAI.busy = false;
+      let filled = 0;
+      for (const x of list) {
+        const name = names.find(n => nk(n) === nk(String((x && x.name) || '')));
+        const k = x && mktNum(x.k);
+        if (!name || !(k > 0 && k < 950) || !nutAiNeeds(name)) continue;
+        const e = { k: Math.round(k), p: mktNum(x.p) || 0, c: mktNum(x.c) || 0, f: mktNum(x.f) || 0, gk: 'serving', ai: true };
+        const g = mktNum(x.g);
+        if (g >= 1 && g <= 1500) e.g = Math.round(g);
+        db.nut = db.nut || {};
+        db.nut[name] = e;
+        filled++;
+      }
+      if (filled) { nutInvalidate(); save(); render({ keepScroll: true }); if (sheetStack.find(s => s.id === 'nutday')) replaceSheetBody('nutday', nutDayHtml()); }
+      if (cb) cb(filled, '');
+    },
+    fail(why) { NUTAI.busy = false; names.forEach(n => NUTAI.tried.delete(n)); if (cb) cb(0, why); },
+  });
+}
+/** After foods were added: the ones without real values are completed quietly. */
+function nutAiAuto(items) {
+  if (!nutAiOn()) return;
+  const names = nutAiNames(items);
+  if (names.length) nutAiFill(names, (n) => { if (n) toast(tr(`הערכים של ${names.slice(0, 2).join(', ')}${names.length > 2 ? '…' : ''} הושלמו עם Gemini`, `Values for ${names.slice(0, 2).join(', ')}${names.length > 2 ? '…' : ''} were filled in with Gemini`)); });
+}
+const NUTAI_ACT = {
+  /** In the day's breakdown: complete every food of the day that is a rough guess or has no values. */
+  nutAiDay(el) {
+    const day = getDay(S.date, false);
+    const names = nutAiNames(day ? MEALS.flatMap(m => day.meals[m] || []) : []);
+    names.forEach(n => NUTAI.tried.delete(n));
+    if (!names.length) return;
+    el.disabled = true; el.innerHTML = `<span class="spin"></span>${tr('Gemini משלים ערכים…', 'Gemini is filling in values…')}`;
+    nutAiFill(names, (n, why) => {
+      if (!n) { toast(tr('Gemini לא הצליח להשלים ערכים', "Gemini couldn't fill in the values") + (why ? ` (${why})` : '')); if (sheetStack.find(s => s.id === 'nutday')) replaceSheetBody('nutday', nutDayHtml()); }
+      else toast(tr(`הושלמו ערכים של ${n} מאכלים`, `Filled in values for ${n} foods`));
+    });
+  },
+  nutAi() { const n = nutSet(); n.ai = n.ai === false; save(); render({ keepScroll: true }); },
+};
+Object.assign(PLATE_ACT, NUTAI_ACT);

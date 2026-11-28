@@ -872,6 +872,8 @@ function addItemsToMeal(iso, meal, items, quiet, flag) {
     toast(tr('נוסף: ', 'Added: ') + added.map(it => P.formatItem(it.amb && it.said ? Object.assign({}, it, { name: it.said }) : it, { short: true })).join(', '));
     if (added.some(it => it.amb)) setTimeout(() => openClarify(iso, added), 280);
   }
+  // foods the app has no real values for: completed with Gemini, when there is a key
+  if (typeof nutAiAuto === 'function') nutAiAuto(added);
   return added;
 }
 

@@ -463,8 +463,16 @@ function aiFastCfg(model, res) {
   else if (!/^gemini-[12]\./.test(model)) g.thinkingConfig = { thinkingLevel: 'minimal' };
   return g;
 }
+/** For a careful look at a photo: more thinking, and the photo in full detail. Slower. */
+function aiPreciseCfg(model) {
+  const g = { maxOutputTokens: 8192 };
+  if (/^gemini-2\.5/.test(model) || (aiSet().think || {})[model] === 1) g.thinkingConfig = { thinkingBudget: 2048 };
+  else if (!/^gemini-[12]\./.test(model)) { g.thinkingConfig = { thinkingLevel: /lite/.test(model) ? 'low' : 'medium' }; g.mediaResolution = 'MEDIA_RESOLUTION_HIGH'; }
+  return g;
+}
 /**
- * Asks Gemini about a photo and wants JSON back.
+ * Asks Gemini about a photo (or, without b64, a question in words) and wants JSON back.
+ * o.precise: a careful first try (more thinking); the fast ways come after it.
  * First the fast settings; if this model doesn't take them (400), the chat's settings; if the answer isn't
  * what was asked, again without the schema; if Google is busy, at the free limit or too slow, the lighter model.
  * A network failure is tried again when the app is on screen: after the camera, the phone may hold the app's
@@ -475,6 +483,9 @@ function aiPhotoAsk(o) {
   const s = aiSet(), main = s.model || 'gemini-flash-latest';
   const lite = s.fallback && s.fallback !== main ? s.fallback : '';
   const plan = [{ model: main, fast: true, schema: true }, { model: main, fast: false, schema: true }, { model: main, fast: false, schema: false }];
+  // precise: first with more thinking and the photo in full detail (slower, better amounts)
+  if (o.precise) plan.unshift({ model: main, precise: true, schema: true });
+  const slowMs = o.precise ? 60000 : 30000;
   if (lite) plan.push({ model: lite, fast: true, schema: true }, { model: lite, fast: false, schema: false });
   const run = { i: 0, id: null, over: false, net: 0, timers: [], why: '', code: null };
   const later = (fn, ms) => { run.timers.push(setTimeout(fn, ms)); };
@@ -493,9 +504,11 @@ function aiPhotoAsk(o) {
     clear();
     const t = plan[run.i];
     if (!t) { failAll(); return; }
-    const gc = Object.assign(t.fast ? aiFastCfg(t.model, o.res) : aiGenCfg(t.model, (s.think || {})[t.model] ? 1 : 0), { responseMimeType: 'application/json' });
+    const gc = Object.assign(t.precise ? aiPreciseCfg(t.model) : t.fast ? aiFastCfg(t.model, o.res) : aiGenCfg(t.model, (s.think || {})[t.model] ? 1 : 0), { responseMimeType: 'application/json' });
     if (t.schema && o.schema) gc.responseSchema = o.schema;
-    const body = { contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: o.b64 } }, { text: o.prompt }] }], generationConfig: gc };
+    const parts = [{ text: o.prompt }];
+    if (o.b64) parts.unshift({ inline_data: { mime_type: 'image/jpeg', data: o.b64 } });
+    const body = { contents: [{ role: 'user', parts }], generationConfig: gc };
     let out = '';
     const id = aiStream(t.model, body, {
       chunk(x) { out += x; },
@@ -537,10 +550,10 @@ function aiPhotoAsk(o) {
         next(p => p.model !== t.model);
         o.status(tr('לוקח לו הרבה זמן, עובר למודל מהיר יותר…', 'This is taking long, switching to a faster model…'));
         attempt();
-      }, 30000);
+      }, slowMs);
     }
   }
-  whenVisible(attempt, 300);
+  whenVisible(attempt, o.b64 ? 300 : 0);
   return { cancel() { if (run.over) return; stop(); if (run.id) aiCancelReq(run.id); } };
 }
 function aiErrText(code, detail) {
