@@ -222,8 +222,15 @@ function plateParse(text) {
 }
 /** A photo of the meal arrived (base64 JPEG). */
 window.onFoodPhoto = (b64, status) => {
+  const pend = photoTaken('food');
   if (status === 'cancel') return;
-  if (!sheetStack.find(s => s.id === 'plate')) return;
+  if (!sheetStack.find(s => s.id === 'plate')) {
+    // the app was closed while the camera was open: the window opens again, for the same day and meal
+    if (!pend || !b64) return;
+    while (sheetStack.length) closeSheet();
+    if (pend.date && pend.date !== S.date) { S.date = pend.date; render(); }
+    openPlate(pend.meal);
+  }
   if (!b64) {
     PLATE.err = status === 'nocamera' ? tr('לא הצלחתי לפתוח את המצלמה', "Couldn't open the camera") : tr('לא הצלחתי לפתוח את התמונה', "Couldn't open the photo");
     plateRefresh();
@@ -285,8 +292,8 @@ function plateReadFile(file) {
 
 const PLATE_ACT = {
   openPlate() { const inp = $('#sheets [data-on="addText"]'); if (inp) ADD.text = inp.value; openPlate(ADD.meal); },
-  plateCam() { if (A && A.photo) A.photo('food', 'camera'); else { const f = $('#plateFile'); if (f) { f.setAttribute('capture', 'environment'); f.click(); } } },
-  plateGal() { if (A && A.photo) A.photo('food', 'gallery'); else { const f = $('#plateFile'); if (f) { f.removeAttribute('capture'); f.click(); } } },
+  plateCam() { if (A && A.photo) { photoPending('food', { meal: PLATE.meal }); A.photo('food', 'camera'); } else { const f = $('#plateFile'); if (f) { f.setAttribute('capture', 'environment'); f.click(); } } },
+  plateGal() { if (A && A.photo) { photoPending('food', { meal: PLATE.meal }); A.photo('food', 'gallery'); } else { const f = $('#plateFile'); if (f) { f.removeAttribute('capture'); f.click(); } } },
   plateAgain() { plateStop(); Object.assign(PLATE, { step: 'start', img: '', text: '', vals: {}, dish: {}, err: '', note: '' }); plateRefresh(); },
   plateCancel() { plateStop(); PLATE.err = ''; plateRefresh(); },
   plateRetry() { if (PLATE.img) plateAsk(PLATE.img, PLATE.precise); },

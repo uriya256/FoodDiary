@@ -358,15 +358,15 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
         savedInstanceState?.getString("photoUri")?.let { photoUri = Uri.parse(it) }
         savedInstanceState?.getString("photoMode")?.let { photoMode = it }
-        if (savedInstanceState != null) web.restoreState(savedInstanceState)
-        else web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        // Always a fresh start of the page: the diary lives in its storage, not in the WebView's state. (Restoring that
+        // state could leave a blank screen, e.g. after the system stopped the page's process.)
+        web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
     }
 
     private var insetsJs: String? = null
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        web.saveState(outState)
         photoUri?.let { outState.putString("photoUri", it.toString()) }
         outState.putString("photoMode", photoMode)
     }

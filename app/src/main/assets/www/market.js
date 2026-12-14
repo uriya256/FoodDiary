@@ -328,7 +328,14 @@ function mktGemWhy(code, body) {
 function mktReading(t) { MKT.reading = t; if (MKT.step === 'search') replaceSheetBody('market', mktHtml()); }
 /** A photo of the label arrived (base64 JPEG): Gemini if there is a key, else (or if it fails) the phone's own reader. */
 window.onLabelPhoto = (b64, status, detail) => {
+  const pend = photoTaken('label');
   if (status === 'cancel') return;
+  if (b64 && !sheetStack.find(s => s.id === 'market')) {
+    // the app was closed while the camera was open: the product's window opens again
+    if (!pend || !pend.food) return;
+    while (sheetStack.length) closeSheet();
+    openMarket(pend.food, 'nut', '');
+  }
   if (!b64) {
     toast(status === 'nocamera' ? tr('לא הצלחתי לפתוח את המצלמה', "Couldn't open the camera") : tr('לא הצלחתי לפתוח את התמונה', "Couldn't open the photo"));
     return;
@@ -556,8 +563,8 @@ const MKT_ACT = {
   },
   mktLensCam() { startLens('camera', true); },
   mktLensGal() { startLens('gallery', true); },
-  mktCam() { if (A && A.photo) A.photo('label', 'camera'); else { const f = $('#mktFile'); if (f) { f.setAttribute('capture', 'environment'); f.click(); } } },
-  mktGal() { if (A && A.photo) A.photo('label', 'gallery'); else { const f = $('#mktFile'); if (f) { f.removeAttribute('capture'); f.click(); } } },
+  mktCam() { if (A && A.photo) { photoPending('label', { food: MKT.food }); A.photo('label', 'camera'); } else { const f = $('#mktFile'); if (f) { f.setAttribute('capture', 'environment'); f.click(); } } },
+  mktGal() { if (A && A.photo) { photoPending('label', { food: MKT.food }); A.photo('label', 'gallery'); } else { const f = $('#mktFile'); if (f) { f.removeAttribute('capture'); f.click(); } } },
   mktManual() { MKT.vals = { n: MKT.q, b: '', site: '', url: '', k: null, p: null, c: null, f: null, g: null, missing: 0 }; MKT.step = 'confirm'; replaceSheetBody('market', mktHtml()); },
   mktAgain() { MKT.step = 'search'; MKT.reading = ''; replaceSheetBody('market', mktHtml()); },
   mktUse() {

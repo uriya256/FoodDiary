@@ -219,12 +219,55 @@ function hydrateDb(d) {
   try { migrateWater(); } finally { db = prev; }
   return out;
 }
-const backupLater = debounce(() => { try { A && A.autoBackup && A.autoBackup(JSON.stringify(db)); } catch (e) { } }, 2500);
+/* ---------- saving ----------
+ * A change counts at once (the numbers are worked out again), and is written to the phone a moment later, in one go
+ * for a burst of taps, so a tap isn't held up by writing the whole diary (with two years of data that takes a tenth
+ * of a second on a phone). It is written right away when the app goes to the background or the page closes.
+ * The phone's own copy (a file, Android) gets the same text a little later, without making it again. */
+let saveT = 0, saveWarned = 0, backupJson = null;
+const backupSoon = debounce(() => { const j = backupJson; backupJson = null; if (j) { try { A && A.autoBackup && A.autoBackup(j); } catch (e) { } } }, 2500);
 function save() {
   invalidate();
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); } catch (e) { toast(tr('האחסון מלא. כדאי לשמור גיבוי', 'Storage is full. Save a backup')); }
-  backupLater();
+  clearTimeout(saveT);
+  // the Windows app can be closed without a last chance to write, so it writes right after this tap
+  saveT = setTimeout(flushSave, window.__TAURI__ ? 0 : 400);
   reportToday();
+}
+/** Writes the diary now, if a change is waiting. backupNow: the phone's copy too (the app goes to the background). */
+function flushSave(backupNow) {
+  const dirty = !!saveT;
+  clearTimeout(saveT); saveT = 0;
+  if (!dirty && !backupNow) return;
+  let json;
+  try { json = JSON.stringify(db); } catch (e) { return; }
+  if (dirty) writeStore(json);
+  if (backupNow) { backupJson = null; try { A && A.autoBackup && A.autoBackup(json); } catch (e) { } }
+  else if (A && A.autoBackup) { backupJson = json; backupSoon(); }
+}
+/** The browser's storage. When it is full: an old unreadable copy goes first; if it is still full, the phone's own
+ *  copy holds the diary and the old copy here is removed, so the app never opens an older diary next time. */
+/** A photo is being taken. While the camera is open the phone may close the app to free memory; the photo then
+ *  comes back to a new start of the app, and finds its window by this note (kept up to 20 minutes). */
+function photoPending(kind, ctx) {
+  try { localStorage.setItem(STORE_KEY + '.photo', JSON.stringify(Object.assign({ kind, t: Date.now(), date: S.date }, ctx || {}))); } catch (e) { }
+}
+/** The note of a photo of this kind, if there is a fresh one; it is forgotten either way. */
+function photoTaken(kind) {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(STORE_KEY + '.photo') || 'null'); localStorage.removeItem(STORE_KEY + '.photo'); } catch (e) { p = null; }
+  return p && p.kind === kind && Date.now() - p.t < 20 * 60000 ? p : null;
+}
+function writeStore(json) {
+  try { localStorage.setItem(STORE_KEY, json); return true; } catch (e) { }
+  try { localStorage.removeItem(STORE_KEY + '.broken'); localStorage.setItem(STORE_KEY, json); return true; } catch (e) { }
+  const phone = !!(A && A.autoBackup);
+  if (phone) { try { A.autoBackup(json); localStorage.removeItem(STORE_KEY); } catch (e) { } }
+  if (Date.now() - saveWarned > 120000) {
+    saveWarned = Date.now();
+    toast(phone ? tr('האחסון של האפליקציה מלא, היומן נשמר בעותק של הטלפון. כדאי למחוק שיחות ישנות בצ׳אט ולשמור גיבוי.', "The app's storage is full; the diary is kept in the phone's copy. Delete old chats and save a backup.")
+      : tr('האחסון מלא והשינויים האחרונים לא נשמרו. מחק שיחות ישנות בצ׳אט ושמור גיבוי.', "Storage is full and the latest changes weren't saved. Delete old chats and save a backup."));
+  }
+  return false;
 }
 function reportToday() {
   try {
@@ -838,7 +881,7 @@ function openSheet(id, html, opts = {}) {
   sheetInert();
   const dlg = wrap.querySelector('.sheet');
   dlg.tabIndex = -1;
-  try { dlg.focus({ preventScroll: true }); } catch (e) { }
+  requestAnimationFrame(() => { if (dlg.isConnected && !dlg.contains(document.activeElement)) { try { dlg.focus({ preventScroll: true }); } catch (e) { } } });
   return wrap;
 }
 /** Only the top window (or the app, when none is open) can be reached by the keyboard and by a screen reader. */
@@ -884,12 +927,25 @@ function replaceSheetBody(id, html) {
   if (!s) return;
   const body = s.el.querySelector('.sheet');
   const scrollers = $$('.body', body).map(b => b.scrollTop);
+  // as on the main screen: the control that had the focus keeps it (a screen reader stays on the + button
+  // after each tap); when that control is gone, the window itself gets it so the focus doesn't fall behind
+  const act = document.activeElement;
+  const had = !!act && act !== body && body.contains(act);
+  const fk = had ? focusKey(act) : '';
+  const caret = had && typeof act.selectionStart === 'number' ? [act.selectionStart, act.selectionEnd] : null;
   body.innerHTML = '<div class="grab"></div>' + html;
   $$('.body', body).forEach((b, i) => { b.scrollTop = scrollers[i] || 0; });
+  if (had) {
+    let el = null;
+    try { el = fk ? body.querySelector(fk) : null; } catch (e) { }
+    try { (el || body).focus({ preventScroll: true }); if (el && caret && el.setSelectionRange) el.setSelectionRange(caret[0], caret[1]); } catch (e) { }
+  }
 }
 
 /* ----- add sheet ----- */
 const ADD = { meal: 'breakfast', text: '' };
+// the amount between the − and + buttons; with no amount a screen reader says so instead of "dash"
+function qtyValHtml(q) { return q == null ? `<span aria-hidden="true">–</span><span class="sr">${tr('בלי כמות', 'no amount')}</span>` : esc(P.fmtQty(q)); }
 function openAdd(meal) {
   ADD.meal = meal; ADD.text = '';
   openSheet('add', addSheetHtml(), { full: true, title: tr('הוספה', 'Add'), onClose: () => { flushAddText(); render({ keepScroll: true }); } });
@@ -923,7 +979,7 @@ function addSheetHtml() {
     <div id="addLive">${addLiveHtml()}</div>
     ${items.length ? `<div class="section-t">${tr(`ב${MEAL[m].label} עכשיו`, `In ${MEAL[m].label} now`)}</div>
     <div class="list">${items.map((it, i) => `<div class="li"><button class="grow" style="border:none;background:none;text-align:start;padding:0;min-height:44px" data-act="editItem" data-meal="${m}" data-idx="${i}"><span class="t">${esc(P.formatItem(it))}</span></button>
-      <div class="stepper"><button class="iconbtn plain" data-act="qty" data-idx="${i}" data-d="-1" aria-label="${tr('פחות', 'Less')} ${esc(it.name)}">${icon('minus', 18)}</button><span class="val">${it.qty == null ? '–' : esc(P.fmtQty(it.qty))}</span><button class="iconbtn plain" data-act="qty" data-idx="${i}" data-d="1" aria-label="${tr('עוד', 'More')} ${esc(it.name)}">${icon('plus', 18)}</button></div></div>`).join('')}</div>` : ''}
+      <div class="stepper"><button class="iconbtn plain" data-act="qty" data-idx="${i}" data-d="-1" aria-label="${tr('פחות', 'Less')} ${esc(it.name)}">${icon('minus', 18)}</button><span class="val">${qtyValHtml(it.qty)}</span><button class="iconbtn plain" data-act="qty" data-idx="${i}" data-d="1" aria-label="${tr('עוד', 'More')} ${esc(it.name)}">${icon('plus', 18)}</button></div></div>`).join('')}</div>` : ''}
     ${tpls.length ? `<div class="section-t">${tr('ארוחות שמורות', 'Saved meals')}</div><div class="chips" style="margin-top:0">${tpls.map(t => `<button class="chip tpl" data-act="applyTpl" data-id="${t.id}" data-meal="${m}">${icon('bookmark', 16)}${esc(t.name)}</button>`).join('')}</div>` : ''}
     ${freq.length ? `<div class="section-t">${tr('נפוצים אצלך', 'Your frequent foods')}</div><div class="chips" style="margin-top:0">${freq.map(n => {
       const last = u[n] && u[n].last;
@@ -978,7 +1034,7 @@ function editHtml() {
     <label class="field"><span>${tr('מאכל', 'Food')}</span><input type="text" value="${esc(it.name)}" data-on="eName" list="foodNames" autocomplete="off"></label>
     <datalist id="foodNames">${allFoodNames().slice(0, 400).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="row" style="gap:12px;align-items:flex-end">
-      <div class="field"><span>${tr('כמות', 'Amount')}</span><div class="stepper"><button class="iconbtn plain" data-act="eQty" data-d="-1" aria-label="${tr('פחות', 'Less')}">${icon('minus', 18)}</button><span class="val" id="eQtyVal">${it.qty == null ? '–' : esc(P.fmtQty(it.qty))}</span><button class="iconbtn plain" data-act="eQty" data-d="1" aria-label="${tr('יותר', 'More')}">${icon('plus', 18)}</button><button class="btn" style="min-width:52px;padding:0 10px" data-act="eHalf" title="${tr('הוסף חצי', 'Add a half')}"><span dir="ltr">+½</span><span class="sr"> ${tr('הוסף חצי', 'add a half')}</span></button></div></div>
+      <div class="field"><span>${tr('כמות', 'Amount')}</span><div class="stepper"><button class="iconbtn plain" data-act="eQty" data-d="-1" aria-label="${tr('פחות', 'Less')}">${icon('minus', 18)}</button><span class="val" id="eQtyVal" aria-live="polite">${qtyValHtml(it.qty)}</span><button class="iconbtn plain" data-act="eQty" data-d="1" aria-label="${tr('יותר', 'More')}">${icon('plus', 18)}</button><button class="btn" style="min-width:52px;padding:0 10px" data-act="eHalf" title="${tr('הוסף חצי', 'Add a half')}"><span dir="ltr">+½</span><span class="sr"> ${tr('הוסף חצי', 'add a half')}</span></button></div></div>
       <label class="field grow"><span>${tr('יחידה', 'Unit')}</span><select data-on="eUnit"><option value="">${tr('ללא', 'None')}</option>${units}</select></label>
     </div>
     <label class="field"><span>${tr('עם (מופרד בפסיקים)', 'With (comma separated)')}</span><input type="text" value="${esc((it.with || []).join(', '))}" data-on="eWith" placeholder="${tr('למשל: גזר, מלפפון', 'e.g. carrot, cucumber')}"></label>
@@ -1435,12 +1491,12 @@ const ACT = {
     else if (d > 0) q = q < 1 ? q + 0.5 : q + 1;
     else q = q <= 0.5 ? null : (q <= 1 ? q - 0.5 : q - 1);
     EDIT.it.qty = q;
-    $('#eQtyVal').textContent = q == null ? '–' : P.fmtQty(q);
+    $('#eQtyVal').innerHTML = qtyValHtml(q);
     refreshEditNut();
   },
   eHalf() {
     EDIT.it.qty = (EDIT.it.qty == null ? 1 : EDIT.it.qty) + 0.5;
-    $('#eQtyVal').textContent = P.fmtQty(EDIT.it.qty);
+    $('#eQtyVal').innerHTML = qtyValHtml(EDIT.it.qty);
     refreshEditNut();
   },
   editTo(el) { EDIT.to = el.dataset.v; $$('[data-act="editTo"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === EDIT.to)); },
@@ -1748,7 +1804,7 @@ const ON = {
   addText(el) { ADD.text = el.value; const live = $('#addLive'); if (live) live.innerHTML = addLiveHtml(); },
   histSearch: debounce((el) => { S.histQuery = el.value; S.histLimit = 40; render({ keepScroll: true }); const i = $('[data-on="histSearch"]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250),
   eName(el) { EDIT.it.name = el.value; delete EDIT.it.said; delete EDIT.it.amb; delete EDIT.it.prod; refreshEditNut(); },
-  eUnit(el) { EDIT.it.unit = el.value || null; if (EDIT.it.unit && EDIT.it.qty == null) { EDIT.it.qty = 1; $('#eQtyVal').textContent = '1'; } refreshEditNut(); },
+  eUnit(el) { EDIT.it.unit = el.value || null; if (EDIT.it.unit && EDIT.it.qty == null) { EDIT.it.qty = 1; $('#eQtyVal').innerHTML = qtyValHtml(1); } refreshEditNut(); },
   eWith(el) { EDIT.it.with = el.value.split(/[,،]/).map(s => s.trim()).filter(Boolean).map(canonical); refreshEditNut(); },
   eNote(el) { EDIT.it.note = el.value.trim(); },
   dim(el) { db.settings.dim = +el.value; applyTheme(); saveLater(); },
@@ -1910,8 +1966,10 @@ window.onOcrText = (text, status, detail) => {
   else toast(tr('לא זוהה טקסט בתמונה', 'No text found in the photo'));
 };
 window.onNotifPermission = (ok) => { if (!ok) toast(tr('בלי הרשאת התראות התזכורת לא תופיע', "Without notification permission the reminder won't show")); };
-window.appPause = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); A && A.autoBackup && A.autoBackup(JSON.stringify(db)); } catch (e) { } };
+window.appPause = () => flushSave(true);
+window.addEventListener('pagehide', () => flushSave());
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushSave();
   if (!document.hidden) {
     // new day while the app stayed open
     const t = todayISO();

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android's own backup (Google account) and moving to a new phone: the diary is in the WebView's storage and in
+     files/backup.json, and goes with it. The recognition files are copied again from the app itself, so they stay out
+     (they would only use up the backup's space). Android 11 and older read this file. -->
+<full-backup-content>
+    <exclude domain="file" path="tesseract" />
+</full-backup-content>
