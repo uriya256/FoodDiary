@@ -4,7 +4,7 @@
    Loaded before app.js; runs only when app.js calls it. */
 
 const AI_BASE = 'https://generativelanguage.googleapis.com/v1beta/';
-const AI = { busy: false, reqId: null, streamText: '', model: null, onDone: null, slowMs: 35000 /* no words after this long: switch to the faster model */ };
+const AI = { busy: false, reqId: null, streamText: '', model: null, onDone: null, slowMs: 35000 /* no words after this long: switch to the other model */ };
 
 /* Several conversations ("pages"). db.ai.chats holds them; aiDb().messages is the open one. */
 const AI_MAX_CHATS = 40;
@@ -58,6 +58,17 @@ function aiSet() {
   const s = db.settings;
   if (!s.ai) s.ai = { key: '', model: '', fallback: '', autoMemory: true, allowLog: true };
   return s.ai;
+}
+
+/**
+ * The two models the chat can answer with, in the order it tries them. It starts with the fast (lighter) one
+ * unless "smart" was chosen in the settings; the other one is the second try when Google is busy or at the free limit.
+ */
+function aiChatModels() {
+  const s = aiSet(), main = s.model || 'gemini-flash-latest';
+  const lite = s.fallback && s.fallback !== main ? s.fallback : '';
+  if (!lite) return { first: main, second: '', fast: false, choice: false };
+  return s.speed === 'smart' ? { first: main, second: lite, fast: false, choice: true } : { first: lite, second: main, fast: true, choice: true };
 }
 
 /* ---------- transport: native (no CORS, works in the app) or fetch (browser) ---------- */
@@ -579,13 +590,14 @@ function aiRun() {
     systemInstruction: { parts: [{ text: aiSystemPrompt() }] },
     contents: aiContents().filter(c => c.parts[0].text),
   };
-  // one answer can take a few requests: again after a dropped connection, with the other thinking setting, or with the faster model
-  const run = { model: s.model || 'gemini-flash-latest', tries: 0, fellBack: false, thinkSwitched: false, got: false, over: false, id: null, ti: 0, timers: [] };
+  // one answer can take a few requests: again after a dropped connection, with the other thinking setting, or with the other model
+  const cm = aiChatModels();
+  const run = { model: cm.first, tries: 0, fellBack: false, thinkSwitched: false, got: false, over: false, id: null, ti: 0, timers: [] };
   AI.run = run;
   const clear = () => { run.timers.forEach(clearTimeout); run.timers = []; };
   const later = (fn, ms) => run.timers.push(setTimeout(fn, ms));
   const status = (t) => { bot.status = t; updateStreamingBubble(bot); };
-  const canFallBack = () => s.fallback && !run.fellBack && run.model !== s.fallback;
+  const canFallBack = () => cm.second && !run.fellBack && run.model !== cm.second;
   const end = () => {
     run.over = true; clear(); AI.busy = false; AI.run = null; delete bot.status;
     save(); if (S.tab === 'chat') { render({ keepScroll: true }); chatScrollBottom(true); }
@@ -622,8 +634,8 @@ function aiRun() {
       return;
     }
     if ((transient || code === 429 || code === 404) && canFallBack()) {
-      run.fellBack = true; run.model = s.fallback; run.tries = 0;
-      status(code === -3 ? tr('לוקח לו הרבה זמן, עובר למודל מהיר יותר…', 'This is taking long, switching to a faster model…') : tr('מנסה עם מודל אחר…', 'Trying another model…'));
+      run.fellBack = true; run.model = cm.second; run.tries = 0;
+      status(code === -3 && !cm.fast ? tr('לוקח לו הרבה זמן, עובר למודל מהיר יותר…', 'This is taking long, switching to a faster model…') : tr('מנסה עם מודל אחר…', 'Trying another model…'));
       whenVisible(start, 300);
       return;
     }
@@ -695,11 +707,14 @@ function memoryHtml() {
 
 /* ---------- settings section ---------- */
 function aiSettingsHtml() {
-  const s = aiSet();
+  const s = aiSet(), cm = aiChatModels();
   return `<section class="card stack">
     <h2 class="row">${icon('sparkle', 20)}${tr('צ׳אט AI', 'AI chat')}</h2>
-    ${s.key ? `<div class="row between"><span>${tr('מחובר ל-Google Gemini', 'Connected to Google Gemini')}<br><span class="small muted" dir="ltr">${esc(s.model || '')} · ${esc(s.key.slice(0, 6))}…${esc(s.key.slice(-4))}</span></span>
+    ${s.key ? `<div class="row between"><span>${tr('מחובר ל-Google Gemini', 'Connected to Google Gemini')}<br><span class="small muted" dir="ltr">${esc(cm.first)} · ${esc(s.key.slice(0, 6))}…${esc(s.key.slice(-4))}</span></span>
         <button class="btn danger" data-act="aiDisconnect">${tr('ניתוק', 'Disconnect')}</button></div>
+      ${cm.choice ? `<div class="field"><span id="aiSpeedLbl">${tr('מודל הצ׳אט', 'Chat model')}</span>
+        <div class="seg" role="group" aria-labelledby="aiSpeedLbl">${[['fast', tr('מהיר', 'Fast')], ['smart', tr('חכם', 'Smart')]].map(([v, l]) => `<button data-act="aiSpeed" data-v="${v}" aria-pressed="${(cm.fast ? 'fast' : 'smart') === v}">${l}</button>`).join('')}</div>
+        <span class="small muted">${cm.fast ? tr('עונה הכי מהר. אם Google עמוס, הוא עובר לבד למודל השני.', 'Answers fastest. If Google is busy it moves to the other model by itself.') : tr('חושב יותר לפני שהוא עונה, ולכן איטי יותר.', 'Thinks more before it answers, so it is slower.')}</span></div>` : ''}
       <div class="row between"><span>${tr('לרשום ליומן מה שאני מספר בצ׳אט', 'Log what I tell the chat into the diary')}</span>${sw('aiAllowLog', s.allowLog, tr('רישום מהצ׳אט', 'Logging from chat'))}</div>
       <div class="row between"><span>${tr('לזכור אוטומטית מהשיחות', 'Remember automatically from chats')}</span>${sw('aiAutoMem', s.autoMemory, tr('זיכרון אוטומטי', 'Automatic memory'))}</div>
       <button class="btn" data-act="aiMemory">${icon('brain', 18)}${tr(`מה העוזר זוכר (${aiDb().memory.length})`, `What the assistant remembers (${aiDb().memory.length})`)}</button>`
@@ -791,6 +806,7 @@ const AI_ACT = {
   },
   aiAutoMem() { const s = aiSet(); s.autoMemory = !s.autoMemory; save(); if (sheetStack.find(x => x.id === 'memory')) replaceSheetBody('memory', memoryHtml()); else render({ keepScroll: true }); },
   aiAllowLog() { const s = aiSet(); s.allowLog = !s.allowLog; save(); render({ keepScroll: true }); },
+  aiSpeed(el) { aiSet().speed = el.dataset.v === 'smart' ? 'smart' : 'fast'; save(); render({ keepScroll: true }); },
 };
 const AI_ON = {
   chatText(el) {
