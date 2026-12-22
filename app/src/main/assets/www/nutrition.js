@@ -86,7 +86,18 @@ function resolveFood(text) {
   const L = lex();
   let out = null;
   const nm = L.aliases[nk(key)];
-  if (nm) out = { name: nm, cat: catOf(nm) };
+  // "תפוח קטן", "עוגה גדולה": the size word is not part of the food. Unless the user typed values for this exact name,
+  // it counts as the food itself (NU.sizeFactor makes it smaller or larger), not as a new food with guessed values.
+  const bare = NU.stripSize(key);
+  if (bare && bare !== key && !(nm && BASE.dict[nm])) {
+    const mine = db.nut && [key, nm].map(k => k && db.nut[k]).find(Boolean);
+    if (!(mine && !mine.ai)) {
+      const r = resolveFood(bare);
+      if (r && (NU.NUT[r.name] || NU.NUT_EN[r.name] || (db.nut && db.nut[r.name]))) out = r;
+    }
+  }
+  if (out) { /* found without the size word */ }
+  else if (nm) out = { name: nm, cat: catOf(nm) };
   else if (db.nut && db.nut[key]) out = { name: key, cat: catOf(key) };
   else {
     const w = key.split(/\s+/);
@@ -251,7 +262,7 @@ function openNutDay() { openSheet('nutday', nutDayHtml(), { full: true, title: t
 function nutDayHtml() {
   const day = getDay(S.date, false);
   let h = sheetHead(tr('פירוט תזונתי', 'Nutrition breakdown') + ` · ${shortDate(S.date)}`) + `<div class="body">
-    <p class="small muted" style="margin:0">${tr('הערכה לפי ערכים ממוצעים של מאכלים נפוצים. מאכל בלי כמות נספר כאחד (פרוסת לחם, משולש פיצה), ובלשון רבים ("שקדים") כמנה רגילה. לחיצה על מאכל מאפשרת לתקן את הערכים שלו, והתיקון חל על כל הימים.', 'Estimates from average values of common foods. A food without an amount counts as one (a slice of bread, a slice of pizza), and a plural ("almonds") as a usual portion. Tap a food to correct its values; the change applies to every day.')}</p>`;
+    <p class="small muted" style="margin:0">${tr('הערכה לפי ערכים ממוצעים של מאכלים נפוצים. מאכל בלי כמות נספר כאחד (פרוסת לחם, משולש פיצה), ובלשון רבים ("שקדים") כמנה רגילה. מאכל שכתבת עם "קטן" נספר כ-70% מהמשקל הרגיל, ועם "גדול" כ-140%. לחיצה על מאכל מאפשרת לתקן את הערכים שלו, והתיקון חל על כל הימים.', 'Estimates from average values of common foods. A food without an amount counts as one (a slice of bread, a slice of pizza), and a plural ("almonds") as a usual portion. A food written as "small" counts as about 70% of the usual weight, and "large" as about 140%. Tap a food to correct its values; the change applies to every day.')}</p>`;
   if (isMoh() && hasFood(day)) {
     const t0 = dayN(day);
     const go = dayInProgress(S.date);
@@ -355,7 +366,7 @@ function nutSettingsHtml() {
       <div class="row between"><span>${tr('להשלים עם Gemini ערכים של מאכלים שהאפליקציה לא מכירה', "Fill in values of foods the app doesn't know with Gemini")}<br><span class="small muted">${aiSet().key ? tr('שם המאכל נשלח ל-Google. בלי זה מאכל כזה נספר לפי הערכה גסה.', "The food's name is sent to Google. Without this such a food is a rough guess.") : tr('צריך מפתח Gemini (מגדירים בצ׳אט).', 'Needs a Gemini key (set it up in the chat).')}</span></span>${sw('nutAi', n.ai !== false, tr('השלמת ערכים עם Gemini', 'Fill in values with Gemini'))}</div>
       <button class="btn" data-act="openFoods">${icon('list', 18)}${tr('תיקון ערכים של מאכלים', 'Correct food values')}</button>
       ${choicesHtml()}
-      <p class="small muted" style="margin:0">${tr('המספרים הם הערכה לפי ערכים ממוצעים, לא שקילה. מאכל בלי כמות נספר כאחד, ומאכל שכתבת עם "גרם" נספר לפי המשקל שכתבת.', 'The numbers are estimates from average values, not weighing. A food without an amount counts as one, and foods written in grams count by the weight you wrote.')}</p>
+      <p class="small muted" style="margin:0">${tr('המספרים הם הערכה לפי ערכים ממוצעים, לא שקילה. מאכל בלי כמות נספר כאחד, ומאכל שכתבת עם "גרם" נספר לפי המשקל שכתבת. "קטן" נספר כ-70% מהמשקל הרגיל ו"גדול" כ-140%.', 'The numbers are estimates from average values, not weighing. A food without an amount counts as one, and foods written in grams count by the weight you wrote. "Small" counts as about 70% of the usual weight and "large" as about 140%.')}</p>
     </div>
   </section>`;
 }

@@ -263,6 +263,25 @@ function gramsOf(n, qty, unit, attached, cat, one) {
   return qty * (n.piece || n.serving);
 }
 
+// "קטן" / "גדול" written with a food: a smaller or a larger piece than the usual one.
+const SIZE_SMALL = 0.7, SIZE_LARGE = 1.4;
+const SIZE_S_RE = /(?:^|\s)(?:קטן|קטנה|קטנים|קטנות|small)(?=\s|$)/i;
+const SIZE_L_RE = /(?:^|\s)(?:גדול|גדולה|גדולים|גדולות|large)(?=\s|$)/i;
+const SIZE_ANY_RE = /(?:^|\s)(?:קטן|קטנה|קטנים|קטנות|גדול|גדולה|גדולים|גדולות|small|large)(?=\s|$)/gi;
+/** The name without its size words: "עוגה קטנה" -> "עוגה". */
+function stripSize(name) { return String(name || '').replace(SIZE_ANY_RE, ' ').replace(/\s+/g, ' ').trim(); }
+/**
+ * 0.7 for a food written as small, 1.4 for large, else 1. An amount in grams is left as written, and so is a food
+ * whose own name has the word (its values and weight are already those of that size).
+ */
+function sizeFactor(item, foodName) {
+  if (!item || item.unit === 'גרם') return 1;
+  const txt = String(item.name || ''), own = String(foodName || '');
+  if (SIZE_S_RE.test(txt) && !SIZE_S_RE.test(own)) return SIZE_SMALL;
+  if (SIZE_L_RE.test(txt) && !SIZE_L_RE.test(own)) return SIZE_LARGE;
+  return 1;
+}
+
 function zero() { return { k: 0, p: 0, c: 0, f: 0, g: 0, guess: 0, unknown: 0 }; }
 function addTo(t, n, grams, src) {
   const r = grams / 100;
@@ -285,7 +304,7 @@ function itemNut(item, resolve, user) {
   let n = main && nutFor(main.name, main.cat, user);
   // a supermarket product chosen for this item only: its label values, and its unit for "one"
   if (item.prod) n = prodNut(item.prod, n);
-  if (n) addTo(t, n, gramsOf(n, item.qty, item.unit, false, main && main.cat, main ? meansOne(item, main.name) : true), main && main.guess && !item.prod ? 'guess' : n.src);
+  if (n) addTo(t, n, gramsOf(n, item.qty, item.unit, false, main && main.cat, main ? meansOne(item, main.name) : true) * sizeFactor(item, main && main.name), main && main.guess && !item.prod ? 'guess' : n.src);
   else t.unknown++;
   for (const w of item.with || []) {
     const r = resolve(w);
@@ -353,7 +372,7 @@ function gramRange(kcal, R) {
   return o;
 }
 
-const NUT_API = { NUT, NUT_EN, CAT_NUT, UNIT_G, MOH, nutFor, prodNut, editWeightKey, gramsOf, looksPlural, meansOne, itemNut, sumNut, macroPct, balance, balanceRange, gramRange };
+const NUT_API = { NUT, NUT_EN, CAT_NUT, UNIT_G, MOH, nutFor, prodNut, editWeightKey, gramsOf, looksPlural, meansOne, sizeFactor, stripSize, SIZE_SMALL, SIZE_LARGE, itemNut, sumNut, macroPct, balance, balanceRange, gramRange };
 if (typeof module !== 'undefined') module.exports = NUT_API;
 if (typeof window !== 'undefined') window.Nutri = NUT_API;
 })();

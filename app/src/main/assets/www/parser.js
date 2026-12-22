@@ -25,6 +25,8 @@
     'קופסאות': ['cans', 'can'], 'בקבוקים': ['bottles', 'bottle'], 'פחיות': ['cans', 'can'], 'גרם': ['g', 'g'], 'ביצים': ['eggs', 'egg'],
   };
   const SEP = new Set([',', ';', '+', '.', '|', '-', '–', '—', '/']);
+  // words that change how much one piece weighs (the nutrition side counts them: nutdata.js sizeFactor)
+  const SIZE_WORDS = new Set(['קטן', 'קטנה', 'קטנים', 'קטנות', 'גדול', 'גדולה', 'גדולים', 'גדולות', 'small', 'large']);
 
   const SINGULAR = {};
   for (const k in UNITS_RAW) SINGULAR[UNITS_RAW[k][0]] = UNITS_RAW[k][1];
@@ -110,7 +112,7 @@
   function parseItems(text, lex) {
     const tok = tokenize(text);
     const items = [];
-    let cur = null, mode = 'normal', pQty = null, pUnit = null, conj = false, adjacent = false, vavAdj = false, justWith = false;
+    let cur = null, mode = 'normal', pQty = null, pUnit = null, pSize = null, conj = false, adjacent = false, vavAdj = false, justWith = false;
     // "טוסט עם גבינה", "פיתה עם חומוס": the first food right after "עם" belongs to a bread or dish
     const HOLDERS = new Set(['grain', 'whole', 'dish']);
     const FILLINGS = new Set(['dairy', 'legume', 'protein', 'nuts', 'sauce', 'veg', 'sweet']);
@@ -119,6 +121,13 @@
       cur = { name, qty: pQty, unit: pUnit, with: [], note: '', known };
       // the words actually written, when they differ from the food's name ("גבינה" -> גבינה צהובה)
       if (said && normKey(said) !== normKey(name)) cur.said = said;
+      // a size word written before the food ("חתיכה קטנה של עוגה", "2 small apples") stays with the food
+      if (pSize) {
+        const en = /^[a-z]/i.test(pSize);
+        cur.name = en ? pSize + ' ' + cur.name : cur.name + ' ' + pSize;
+        if (cur.said) cur.said = en ? pSize + ' ' + cur.said : cur.said + ' ' + pSize;
+        pSize = null;
+      }
       items.push(cur);
       pQty = null; pUnit = null; mode = 'normal'; conj = false; adjacent = true;
     };
@@ -128,7 +137,7 @@
       const next = tok[i + 1];
       const wasJustWith = justWith;
       if (t !== 'עם' && t !== 'ועם') justWith = false;
-      if (SEP.has(t)) { cur = null; mode = 'normal'; conj = false; adjacent = false; continue; }
+      if (SEP.has(t)) { cur = null; mode = 'normal'; conj = false; adjacent = false; pSize = null; continue; }
       if (t === 'ו') { vavAdj = adjacent === true; conj = true; adjacent = false; continue; }
       if (t === 'עם' || t === 'ועם') { if (cur) { mode = 'with'; justWith = true; } adjacent = false; conj = false; continue; }
       if (t === 'ללא' || t === 'בלי' || t === 'וללא' || t === 'ובלי' || t === '~without' || t === '~no') {
@@ -183,6 +192,9 @@
       // unknown word
       let w = t.replace(/^[״"׳']+|[״"׳']+$/g, '');
       if (!w) continue;
+      // "חתיכה קטנה של עוגה": the size word is not a food of its own; it waits for the food that follows.
+      // Right after a food ("עוגה קטנה") it joins that food's name, as any other word does.
+      if (SIZE_WORDS.has(w.toLowerCase()) && mode === 'normal' && !(cur && adjacent === true && !conj && pQty == null)) { pSize = w; adjacent = false; continue; }
       if (sv && w.length >= 3) { w = w.slice(1); conj = true; }
       if (mode === 'without' && cur) { cur.note += ' ' + w; continue; }
       if (mode === 'with' && cur && pQty == null) {
