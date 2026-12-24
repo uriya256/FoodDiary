@@ -1621,8 +1621,9 @@ const ACT = {
   restoreMerge() { finishRestore('merge'); },
   restoreReplace() { finishRestore('replace'); },
   wipe() {
-    confirmSheet(tr('מחיקת כל הנתונים', 'Delete all data'), tr('כל הימים, המאכלים והארוחות השמורות יימחקו. כדאי לשמור גיבוי קודם.', 'All days, foods and saved meals will be deleted. Consider saving a backup first.'), tr('מחק הכל', 'Delete all'), () => {
+    confirmSheet(tr('מחיקת כל הנתונים', 'Delete all data'), tr('כל הימים, המאכלים, הארוחות השמורות, המדדים ותמונות ההתקדמות יימחקו. כדאי לשמור גיבוי קודם (התמונות לא נכנסות לגיבוי).', 'All days, foods, saved meals, health values and progress photos will be deleted. Consider saving a backup first (the photos are not part of a backup).'), tr('מחק הכל', 'Delete all'), () => {
       const s = db.settings; db = freshDb(); db.settings = s; save(); render(); toast(tr('הנתונים נמחקו', 'Data deleted'));
+      pgClearAll();   // the progress photos are kept apart from the diary; "all the data" includes them
     });
   },
   theme(el) { db.settings.theme = el.dataset.v; save(); applyTheme(); render({ keepScroll: true }); },
@@ -1910,9 +1911,9 @@ document.addEventListener('submit', (e) => {
   if (e.target.dataset.form === 'hmetric') hlMetricSubmit();
   if (e.target.dataset.form === 'chat') { const t = e.target.querySelector('textarea'); aiSend(t ? t.value : AI.draft); }
 });
-Object.assign(ACT, AI_ACT, GYM_ACT, NUT_ACT, WT_ACT, CL_ACT, MKT_ACT, PLATE_ACT, HL_ACT);
-Object.assign(ON, AI_ON, GYM_ON, NUT_ON, WT_ON, CL_ON, MKT_ON, PLATE_ON, HL_ON);
-Object.assign(FILE_ON, MKT_FILE_ON, PLATE_FILE_ON, HL_FILE_ON);
+Object.assign(ACT, AI_ACT, GYM_ACT, NUT_ACT, WT_ACT, CL_ACT, MKT_ACT, PLATE_ACT, HL_ACT, PG_ACT);
+Object.assign(ON, AI_ON, GYM_ON, NUT_ON, WT_ON, CL_ON, MKT_ON, PLATE_ON, HL_ON, PG_ON);
+Object.assign(FILE_ON, MKT_FILE_ON, PLATE_FILE_ON, HL_FILE_ON, PG_FILE_ON);
 $('#datePicker').addEventListener('change', (e) => { if (e.target.value) setDate(e.target.value); });
 if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (db.settings.theme === 'auto') applyTheme(); });
 

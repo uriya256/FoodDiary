@@ -210,6 +210,7 @@ function weightSheetHtml() {
       <button type="submit" class="btn primary" style="min-height:48px">${icon('check', 18)}${tr('שמירה', 'Save')}</button>
     </form>
     ${weightSummaryHtml(true)}
+    <button class="btn block" data-act="openProgress">${icon('image', 18)}${tr('תמונות התקדמות', 'Progress photos')}</button>
     <div class="section-t">${tr('יעדים', 'Goals')}</div>
     <div class="row" style="gap:10px">
       <label class="field grow"><span>${tr('ירידה רצויה בחודש (ק״ג)', 'Target loss a month (kg)')}</span><input class="gnum" type="number" inputmode="decimal" step="0.5" min="0" max="10" data-on="wtRate" value="${w.goalRate || ''}" placeholder="${tr('למשל 2', 'e.g. 2')}"></label>

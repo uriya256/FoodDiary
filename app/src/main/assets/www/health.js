@@ -136,7 +136,8 @@ function healthSheetHtml() {
     <div class="row" style="gap:8px;flex-wrap:wrap">
       <button class="btn primary grow" data-act="hlAdd">${icon('plus', 18)}${tr('הוספת ערכים', 'Add values')}</button>
       <button class="btn grow" data-act="hlScan">${icon('camera', 18)}${tr('מצילום או מקובץ', 'From a photo or file')}</button>
-    </div>`;
+    </div>
+    <button class="btn block" data-act="openProgress">${icon('image', 18)}${tr('תמונות התקדמות', 'Progress photos')}</button>`;
   const defs = hlDefs();
   let any = false;
   for (const [kind, he, en] of HL_KINDS) {

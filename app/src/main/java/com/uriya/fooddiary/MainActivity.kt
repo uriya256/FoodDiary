@@ -76,15 +76,25 @@ class MainActivity : ComponentActivity() {
     // ---------- photo of a written note -> text ----------
     private var photoUri: Uri? = null
     // "ocr" = read it here offline, "lens" = send the photo to Google Lens, "label" = a nutrition label, "food" = a photo of the meal,
-    // "health" = a sheet of lab results
+    // "health" = a sheet of lab results, "progress" = a photo of the body (kept private, see Bridge.progSave)
     private var photoMode = "ocr"
     private var labelUri: Uri? = null
     /** Who hears about the photo (and about a cancelled or failed one). */
-    private fun photoCb() = when (photoMode) { "label" -> "onLabelPhoto"; "food" -> "onFoodPhoto"; "health" -> "onHealthPhoto"; else -> "onOcrText" }
+    private fun photoCb() = when (photoMode) { "label" -> "onLabelPhoto"; "food" -> "onFoodPhoto"; "health" -> "onHealthPhoto"; "progress" -> "onProgressPhoto"; else -> "onOcrText" }
 
     private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val u = photoUri
-        if (ok && u != null) gotPhoto(u) else js("window.${photoCb()} && window.${photoCb()}(null, 'cancel')")
+        if (ok && u != null) gotPhoto(u) else {
+            if (photoMode == "progress") dropCameraFile(u)
+            js("window.${photoCb()} && window.${photoCb()}(null, 'cancel')")
+        }
+    }
+    /** Removes the camera's temporary file (one of ours, in the cache) at once. A photo chosen from the gallery is never touched. */
+    private fun dropCameraFile(uri: Uri?) {
+        try {
+            val name = uri?.lastPathSegment
+            if (uri != null && name != null && uri.authority == "$packageName.files") File(File(cacheDir, "ocr"), File(name).name).delete()
+        } catch (e: Throwable) { }
     }
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) gotPhoto(uri) else js("window.${photoCb()} && window.${photoCb()}(null, 'cancel')")
@@ -96,6 +106,8 @@ class MainActivity : ComponentActivity() {
             "label" -> labelPhoto(uri)
             "food" -> jpegToPage(uri, "onFoodPhoto", 1024, 80) // enough to see the food, and quick to send
             "health" -> jpegToPage(uri, "onHealthPhoto", 2200, 88) // a full page of small print has to stay sharp
+            // the page keeps its own private copy; the camera's temporary file is removed at once, not after an hour
+            "progress" -> jpegToPage(uri, "onProgressPhoto", 1600, 88) { dropCameraFile(uri) }
             else -> ocrFrom(uri)
         }
     }
@@ -107,7 +119,7 @@ class MainActivity : ComponentActivity() {
         return FileProvider.getUriForFile(this, "$packageName.files", f)
     }
 
-    /** mode: "ocr", "lens", "label", "food" or "health"; source: "camera" or "gallery" */
+    /** mode: "ocr", "lens", "label", "food", "health" or "progress"; source: "camera" or "gallery" */
     fun photo(mode: String, source: String) {
         runOnUiThread {
             photoMode = mode
@@ -126,8 +138,8 @@ class MainActivity : ComponentActivity() {
         jpegToPage(uri, "onLabelPhoto", 1600, 85)
     }
 
-    /** The photo, made smaller, goes to the page as a JPEG in base64: window.<cb>(b64, 'ok'). */
-    private fun jpegToPage(uri: Uri, cb: String, maxSide: Int, quality: Int) {
+    /** The photo, made smaller, goes to the page as a JPEG in base64: window.<cb>(b64, 'ok'). `then` runs after it was read. */
+    private fun jpegToPage(uri: Uri, cb: String, maxSide: Int, quality: Int, then: (() -> Unit)? = null) {
         Thread {
             val b64 = try {
                 val bmp = Ocr.loadBitmap(this, uri, maxSide)
@@ -137,6 +149,7 @@ class MainActivity : ComponentActivity() {
                     Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                 }
             } catch (e: Throwable) { null }
+            try { then?.invoke() } catch (e: Throwable) { }
             if (b64 == null) js("window.$cb && window.$cb(null, 'error', 'image')")
             else js("window.$cb && window.$cb(" + JSONObject.quote(b64) + ", 'ok')")
         }.start()
@@ -358,6 +371,10 @@ class MainActivity : ComponentActivity() {
         })
 
         handleShareIntent(intent)
+        // a fresh start: camera files that an earlier run left in the cache are of no use any more
+        if (savedInstanceState == null) try {
+            File(cacheDir, "ocr").listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3600_000 }?.forEach { it.delete() }
+        } catch (e: Throwable) { }
         savedInstanceState?.getString("photoUri")?.let { photoUri = Uri.parse(it) }
         savedInstanceState?.getString("photoMode")?.let { photoMode = it }
         // Always a fresh start of the page: the diary lives in its storage, not in the WebView's state. (Restoring that

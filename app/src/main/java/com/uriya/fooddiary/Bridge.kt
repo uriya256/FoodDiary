@@ -2,9 +2,12 @@ package com.uriya.fooddiary
 
 import android.content.Context
 import android.content.Intent
+import android.util.Base64
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.widget.Toast
 import java.io.File
+import org.json.JSONArray
 
 /** Methods the web page can call as window.Android.xxx(...) */
 class Bridge(private val act: MainActivity) {
@@ -19,6 +22,60 @@ class Bridge(private val act: MainActivity) {
 
     @JavascriptInterface
     fun isApp(): Boolean = true
+
+    // ---------- progress photos: files in a folder that Android never backs up and never moves to another phone ----------
+    private val progName = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}_[a-z0-9]{4,24}(_t)?[.]jpg$")
+    private fun progDir(): File = File(act.noBackupFilesDir, "progress").apply { mkdirs() }
+    /** Only names of the expected shape are files of ours; anything else (a path, another folder) is refused. */
+    private fun progFile(name: String): File? = if (progName.matches(name)) File(progDir(), name) else null
+
+    /** The photos that are kept: a JSON list of file names, such as "2026-12-24_k3j2h1.jpg". */
+    @JavascriptInterface
+    fun progList(): String {
+        return try {
+            val names = progDir().list()?.filter { progName.matches(it) }?.sorted() ?: emptyList()
+            JSONArray(names).toString()
+        } catch (e: Throwable) { "[]" }
+    }
+
+    /** Writes a photo (base64 JPEG). True when the whole file was written. */
+    @JavascriptInterface
+    fun progSave(name: String, b64: String): Boolean {
+        return try {
+            val f = progFile(name)
+            if (f == null) false else {
+                val tmp = File(f.path + ".tmp")
+                tmp.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                if (f.exists()) f.delete()
+                tmp.renameTo(f)
+            }
+        } catch (e: Throwable) { false }
+    }
+
+    /** A photo as base64, or an empty text when there is no such file. */
+    @JavascriptInterface
+    fun progRead(name: String): String {
+        return try {
+            val f = progFile(name)
+            if (f != null && f.isFile) Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) else ""
+        } catch (e: Throwable) { "" }
+    }
+
+    @JavascriptInterface
+    fun progDelete(name: String): Boolean {
+        return try { progFile(name)?.delete() ?: false } catch (e: Throwable) { false }
+    }
+
+    /** While the private photos are open: no screenshots, and the list of recent apps shows nothing of the screen. */
+    @JavascriptInterface
+    fun secure(on: Boolean) {
+        act.runOnUiThread {
+            try {
+                if (on) act.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else act.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } catch (e: Throwable) { }
+        }
+    }
 
     /** A manufacturer's web page over the app, to read a product's nutrition values. */
     @JavascriptInterface
