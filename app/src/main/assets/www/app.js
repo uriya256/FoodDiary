@@ -92,6 +92,7 @@ const IC = {
   dumbbell: '<rect class="d" x="4.5" y="6.5" width="3.2" height="11" rx="1.3"/><rect class="d" x="16.3" y="6.5" width="3.2" height="11" rx="1.3"/><rect x="4.5" y="6.5" width="3.2" height="11" rx="1.3"/><rect x="16.3" y="6.5" width="3.2" height="11" rx="1.3"/><path d="M2.5 9.5v5M21.5 9.5v5M7.7 12h8.6"/>',
   timer: '<circle class="d" cx="12" cy="13.5" r="7.5"/><circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V9.5M10 2.5h4M12 2.5v3.5M18.6 6.9l1.5-1.5"/>',
   trophy: '<path class="d" d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5A2.5 2.5 0 0 0 7 10.5M17 6h2.5A2.5 2.5 0 0 1 17 10.5M12 14v3.5M8.5 20.5h7M9.5 17.5h5v3h-5z"/>',
+  pulse: '<path d="M3 12.5h3.6l2.2-6 3.6 11 2.6-7.2 1.2 2.2H21"/>',
   file: '<path class="d" d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
 };
 function icon(name, size = 22, extra = '') {
@@ -169,7 +170,7 @@ function hydrateDb(d) {
   // a file from somewhere else, or one that was cut or edited by hand: whatever doesn't have the right shape is
   // dropped, so a bad backup can never leave the app unable to open
   for (const k of ['days', 'foods', 'aliases', 'nut']) if (!obj(out[k])) out[k] = {};
-  for (const k of ['ai', 'mkt', 'nut', 'water', 'gym', 'reminder']) if (ds[k] != null && !obj(ds[k])) delete ds[k];
+  for (const k of ['ai', 'mkt', 'nut', 'water', 'gym', 'reminder', 'health']) if (ds[k] != null && !obj(ds[k])) delete ds[k];
   for (const iso of Object.keys(out.days)) {
     const day = out.days[iso];
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !obj(day)) { delete out.days[iso]; continue; }
@@ -200,6 +201,7 @@ function hydrateDb(d) {
   out.settings.gym = Object.assign({ rest: 90 }, ds.gym || {});
   out.nut = out.nut && typeof out.nut === 'object' ? out.nut : {};
   out.weights = Array.isArray(out.weights) ? out.weights.filter(x => x && x.date && x.kg > 0) : [];
+  out.health = hlClean(out.health);
   // the 2026 redesign: the old default look (sage background, forest green) becomes the new clean one.
   // Only the look changes; a background or color picked on purpose stays (an old color becomes its new version).
   if (!ds.ui2) {
@@ -629,6 +631,7 @@ function viewToday() {
   if (db.settings.showWater) h += waterCardHtml(iso);
   if (db.settings.showGym !== false || dayGym(day)) h += workoutCardHtml(iso);
   if (wtSet().show !== false) h += weightCardHtml();
+  if (hlSet().show !== false) h += healthCardHtml();
   h += `<section class="card"><h3 class="row">${icon('note', 18)}${tr('הערות על היום', 'Notes for the day')}</h3>
     <textarea class="note" rows="2" data-on="dayNote" placeholder="${tr('איך הרגשת, אכלת בחוץ, משהו מיוחד…', 'How you felt, ate out, anything special…')}">${esc((day && day.note) || '')}</textarea></section>`;
   return h + `</div>`;
@@ -838,6 +841,7 @@ function viewSettings() {
   ${aiSettingsHtml()}
   ${nutSettingsHtml()}
   ${weightSettingsHtml()}
+  ${healthSettingsHtml()}
   ${waterSettingsHtml()}
   ${gymSettingsHtml()}
   <section class="card">
@@ -1374,6 +1378,10 @@ function mergeInto(cur, bak) {
   Object.keys(bak.nut || {}).forEach(k => { if (!cur.nut[k]) cur.nut[k] = bak.nut[k]; });
   cur.weights = cur.weights || [];
   (bak.weights || []).forEach(x => { if (x && x.date && !cur.weights.some(y => y.date === x.date)) cur.weights.push(x); });
+  // health values: what this phone already has for a measurement and a day stays; the rest is added
+  const hb = hlClean(bak.health), hc = (cur.health = hlClean(cur.health));
+  Object.keys(hb.custom).forEach(k => { if (!hc.custom[k]) hc.custom[k] = hb.custom[k]; });
+  hb.entries.forEach(e => { if (!hc.entries.some(y => y.key === e.key && y.date === e.date)) hc.entries.push(e); });
   const rids = new Set((cur.routines = cur.routines || []).map(r => r.name));
   (bak.routines || []).forEach(r => { if (!rids.has(r.name)) cur.routines.push(r); });
   cur.foods = Object.assign({}, bak.foods || {}, cur.foods);
@@ -1899,11 +1907,12 @@ document.addEventListener('submit', (e) => {
   if (e.target.dataset.form === 'add') ACT.addTyped();
   if (e.target.dataset.form === 'gym') gymSubmit();
   if (e.target.dataset.form === 'weight') weightSubmit();
+  if (e.target.dataset.form === 'hmetric') hlMetricSubmit();
   if (e.target.dataset.form === 'chat') { const t = e.target.querySelector('textarea'); aiSend(t ? t.value : AI.draft); }
 });
-Object.assign(ACT, AI_ACT, GYM_ACT, NUT_ACT, WT_ACT, CL_ACT, MKT_ACT, PLATE_ACT);
-Object.assign(ON, AI_ON, GYM_ON, NUT_ON, WT_ON, CL_ON, MKT_ON, PLATE_ON);
-Object.assign(FILE_ON, MKT_FILE_ON, PLATE_FILE_ON);
+Object.assign(ACT, AI_ACT, GYM_ACT, NUT_ACT, WT_ACT, CL_ACT, MKT_ACT, PLATE_ACT, HL_ACT);
+Object.assign(ON, AI_ON, GYM_ON, NUT_ON, WT_ON, CL_ON, MKT_ON, PLATE_ON, HL_ON);
+Object.assign(FILE_ON, MKT_FILE_ON, PLATE_FILE_ON, HL_FILE_ON);
 $('#datePicker').addEventListener('change', (e) => { if (e.target.value) setDate(e.target.value); });
 if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (db.settings.theme === 'auto') applyTheme(); });
 

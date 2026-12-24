@@ -54,6 +54,7 @@
   --water: #0EA5E9;    --water-text: #0369A1;  --water-bg: rgba(14, 165, 233, .12);
   --gym: #F97316;      --gym-text: #B23A0A;    --gym-bg: rgba(249, 115, 22, .12);
   --weight: #6366F1;   --weight-text: #4338CA; --weight-bg: rgba(99, 102, 241, .12);
+  --health: #DB2777;   --health-text: #BE185D; --health-bg: rgba(219, 39, 119, .10);
   --ok: #059669;   --ok-text: #047857;   --ok-bg: rgba(5, 150, 105, .11);
   --warn: #D97706; --warn-text: #9A4706; --warn-bg: rgba(245, 158, 11, .15);
   --bad: #DC2626;  --bad-text: #B91C1C;  --bad-bg: rgba(220, 38, 38, .10);
@@ -93,6 +94,7 @@ html.dark {
   --water: #38BDF8;    --water-text: #7DD3FC;  --water-bg: rgba(56, 189, 248, .14);
   --gym: #FB923C;      --gym-text: #FDBA74;    --gym-bg: rgba(251, 146, 60, .14);
   --weight: #818CF8;   --weight-text: #A5B4FC; --weight-bg: rgba(129, 140, 248, .15);
+  --health: #F472B6;   --health-text: #F9A8D4; --health-bg: rgba(244, 114, 182, .14);
   --ok: #34D399;   --ok-text: #6EE7B7;   --ok-bg: rgba(52, 211, 153, .13);
   --warn: #FBBF24; --warn-text: #FCD34D; --warn-bg: rgba(251, 191, 36, .13);
   --bad: #F87171;  --bad-text: #FCA5A5;  --bad-bg: rgba(248, 113, 113, .13);
@@ -405,6 +407,7 @@ html.dark #toast button { color: var(--accent-text-light, #047857); }
 .meal-icon.tone-water { background: var(--water-bg); color: var(--water-text); }
 .meal-icon.tone-gym { background: var(--gym-bg); color: var(--gym-text); }
 .meal-icon.tone-weight { background: var(--weight-bg); color: var(--weight-text); }
+.meal-icon.tone-health { background: var(--health-bg); color: var(--health-text); }
 .meal-head { flex-wrap: wrap; }
 .meal-title { flex: 1 1 auto; min-width: min-content; }
 .meal-title h2 { white-space: nowrap; }
@@ -805,3 +808,23 @@ html.still #bgFx i, html.still .bgthumb .fx i { animation-play-state: paused !im
 .fx-wave.w1 { --h: 25cqh; --wd: 11s; color: #57B3CE; opacity: .6; animation-direction: reverse; }
 .fx-wave.w2 { --h: 16cqh; --wd: 7s; color: #2C8FB5; opacity: .75; }
 @keyframes fxWave { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+/* ---------- health measurements and blood tests ---------- */
+.linkrow { border: none; background: none; text-align: start; padding: 0; min-height: 44px; color: inherit; font: inherit; }
+.hl-v { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; flex: none; }
+.hl-v b { font-size: 16px; }
+.hl-v .s { font-size: 12px; color: var(--muted); }
+.hl-out { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--warn-bg); color: var(--warn-text); flex: none; max-width: 96px; text-align: center; line-height: 1.25; }
+.hl-form { display: flex; flex-direction: column; gap: 10px; }
+.hl-vals { gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.hl-vals .field.grow { flex: 1 1 96px; min-width: 96px; }
+.hl-vals.wide .field.grow { flex-basis: 150px; min-width: 150px; }
+.hl-unit { width: 100px; flex: none; }
+.hl-rng { width: 84px; flex: 1 1 84px; }
+.hl-in input.gnum { width: 96px; flex: none; }
+.hl-in.two input.gnum { width: 66px; }
+.hl-rv { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.hl-rv legend { padding: 0 6px; }
+.hl-rv legend label { min-height: 44px; align-items: center; }
+.hl-rv input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+.li[hidden], .list[hidden], .section-t[hidden] { display: none; }

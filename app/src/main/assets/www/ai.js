@@ -206,7 +206,7 @@ IMPORTANT: the diary changes ONLY through tags. Never say that you logged, added
 NUTRITION: the "Nutrition estimate" lines are the app's rough estimates from average food values and usual portions, not measurements; say so when it matters. A food written without a number counts as ONE piece (one slice of bread, one slice of pizza, one egg); a plural without a number ("שקדים") counts as a usual portion. So when you log, write the number the user said, and write none when they gave none. A food written as small ("קטן", "קטנה", "small") counts as about 70% of its usual weight, and as large ("גדול", "גדולה", "large") as about 140%; keep that word in what you log when the user said it ("חתיכת עוגה קטנה"). ${nutSet().goal ? `Daily calorie goal: ${nutSet().goal} kcal (weekly ${weekGoal()}).` : 'No calorie goal set.'} ${nutTargetAi()}
 
 WEIGHT LOG (kg):
-${weightContext()}
+${weightContext()}${healthContext()}
 
 WATER: daily goal ${w.goalMl} ml; main bottle ${mainBottle().ml} ml; glass ${w.cupMl} ml.
 
@@ -681,7 +681,7 @@ function aiPreciseCfg(model) {
  * what was asked, again without the schema; if Google is busy, at the free limit or too slow, the lighter model.
  * A network failure is tried again when the app is on screen: after the camera, the phone may hold the app's
  * network back for a moment. Nothing is sent before the app is back on screen.
- * o: { b64, prompt, schema, res, parse(text) -> result or null, status(text), done(result), fail(why, code) }
+ * o: { b64, mime (of b64; a JPEG unless given, a PDF works too), prompt, schema, res, parse(text) -> result or null, status(text), done(result), fail(why, code) }
  */
 function aiPhotoAsk(o) {
   const s = aiSet(), main = s.model || 'gemini-flash-latest';
@@ -711,7 +711,7 @@ function aiPhotoAsk(o) {
     const gc = Object.assign(t.precise ? aiPreciseCfg(t.model) : t.fast ? aiFastCfg(t.model, o.res) : aiGenCfg(t.model, (s.think || {})[t.model] ? 1 : 0), { responseMimeType: 'application/json' });
     if (t.schema && o.schema) gc.responseSchema = o.schema;
     const parts = [{ text: o.prompt }];
-    if (o.b64) parts.unshift({ inline_data: { mime_type: 'image/jpeg', data: o.b64 } });
+    if (o.b64) parts.unshift({ inline_data: { mime_type: o.mime || 'image/jpeg', data: o.b64 } });
     const body = { contents: [{ role: 'user', parts }], generationConfig: gc };
     let out = '';
     const id = aiStream(t.model, body, {

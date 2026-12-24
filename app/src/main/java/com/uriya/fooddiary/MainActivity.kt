@@ -75,11 +75,12 @@ class MainActivity : ComponentActivity() {
 
     // ---------- photo of a written note -> text ----------
     private var photoUri: Uri? = null
-    // "ocr" = read it here offline, "lens" = send the photo to Google Lens, "label" = a nutrition label, "food" = a photo of the meal
+    // "ocr" = read it here offline, "lens" = send the photo to Google Lens, "label" = a nutrition label, "food" = a photo of the meal,
+    // "health" = a sheet of lab results
     private var photoMode = "ocr"
     private var labelUri: Uri? = null
     /** Who hears about the photo (and about a cancelled or failed one). */
-    private fun photoCb() = when (photoMode) { "label" -> "onLabelPhoto"; "food" -> "onFoodPhoto"; else -> "onOcrText" }
+    private fun photoCb() = when (photoMode) { "label" -> "onLabelPhoto"; "food" -> "onFoodPhoto"; "health" -> "onHealthPhoto"; else -> "onOcrText" }
 
     private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val u = photoUri
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
             "lens" -> sendToLens(uri)
             "label" -> labelPhoto(uri)
             "food" -> jpegToPage(uri, "onFoodPhoto", 1024, 80) // enough to see the food, and quick to send
+            "health" -> jpegToPage(uri, "onHealthPhoto", 2200, 88) // a full page of small print has to stay sharp
             else -> ocrFrom(uri)
         }
     }
@@ -105,7 +107,7 @@ class MainActivity : ComponentActivity() {
         return FileProvider.getUriForFile(this, "$packageName.files", f)
     }
 
-    /** mode: "ocr", "lens", "label" or "food"; source: "camera" or "gallery" */
+    /** mode: "ocr", "lens", "label", "food" or "health"; source: "camera" or "gallery" */
     fun photo(mode: String, source: String) {
         runOnUiThread {
             photoMode = mode
