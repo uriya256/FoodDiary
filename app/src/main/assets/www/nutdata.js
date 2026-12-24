@@ -223,13 +223,17 @@ function nutFor(name, cat, user) {
     // user values replace the numbers; their weight replaces the piece or the serving they edited
     const o = Object.assign({ serving: 100, piece: 100, add: 30, u: {} }, base || {}, { k: +x.k || 0, p: +x.p || 0, c: +x.c || 0, f: +x.f || 0, src: 'user' });
     if (x.g) {
-      if (x.gk === 'piece') {
-        // a slice or a triangle that weighed what one piece weighs is that piece, so it follows the user's weight too
-        const was = o.piece, u = Object.assign({}, o.u);
-        for (const k of Object.keys(u)) if (u[k] === was) u[k] = x.g;
-        if (u['פרוסות'] == null && UNIT_G['פרוסות'] === was) u['פרוסות'] = x.g;
-        o.u = u; o.piece = x.g;
-      } else { o.serving = x.g; if (!base || base.src === 'cat') { o.piece = x.g; o.add = Math.min(x.g, 30); } }
+      // The weight the user set replaces the one they edited (one piece, or a serving). Other weights of the food that
+      // were the same number are the same thing (a bottle that is also the serving, a slice that is the piece), so
+      // they follow it; otherwise a food written without an amount would still count by the old weight.
+      const key = x.gk === 'piece' ? 'piece' : 'serving';
+      const was = o[key], u = Object.assign({}, o.u);
+      for (const k of Object.keys(u)) if (u[k] === was) u[k] = x.g;
+      if (key === 'piece' && u['פרוסות'] == null && UNIT_G['פרוסות'] === was) u['פרוסות'] = x.g;
+      if (o.piece === was) o.piece = x.g;
+      if (o.serving === was) o.serving = x.g;
+      o[key] = x.g; o.u = u;
+      if (key === 'serving' && (!base || base.src === 'cat')) { o.piece = x.g; o.add = Math.min(x.g, 30); }
     }
     return o;
   }

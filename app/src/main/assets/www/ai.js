@@ -315,7 +315,8 @@ function setFoodValues(a) {
   const to100 = /^(unit|piece|serving|portion|one|1)$/i.test(a.per || '') ? 100 / g : 1;
   const inK = num(a.kcal, a.k, a.calories), inP = num(a.protein, a.p), inC = num(a.carbs, a.c), inF = num(a.fat, a.f);
   if (inK == null && inP == null && inC == null && inF == null && !(inG > 0)) return null;
-  const v = (x, was) => Math.round((x == null ? (+was || 0) : x * to100) * 10) / 10;
+  // 3 decimals per 100 g, so that values given for one unit come back as the same numbers
+  const v = (x, was) => Math.round((x == null ? (+was || 0) : x * to100) * 1000) / 1000;
   const e = { k: v(inK, cur.k), p: v(inP, cur.p), c: v(inC, cur.c), f: v(inF, cur.f), g, gk };
   if (!(e.k > 0) || e.k > 900 || e.p > 100 || e.c > 100 || e.f > 100 || g > 2000) return null;   // not values of a food
   db.nut[r.name] = e; nutInvalidate(); save();
@@ -526,6 +527,8 @@ function mdLite(text) {
 }
 
 /* ---------- the chat screen ---------- */
+/** A per-100 g value as it is for one unit of g grams, to one decimal. */
+function perUnit(x, g) { return Math.round((+x || 0) * (+g || 100) / 10) / 10; }
 function actionCard(msg, i) {
   const a = msg.actions[i];
   const mealName = a.meal && MEAL[a.meal] ? MEAL[a.meal].label : '';
@@ -538,7 +541,7 @@ function actionCard(msg, i) {
     : a.type === 'swap' ? (a.mode === 'delete' ? [`${a.from} נמחק מהיומן: ${a.n} רישומים ב-${a.days} ימים`, `${a.from} was deleted from the diary: ${a.n} entries on ${a.days} days`]
       : [`${a.from} הוחלף ב${a.to}: ${a.n} רישומים ב-${a.days} ימים`, `${a.from} was replaced by ${a.to}: ${a.n} entries on ${a.days} days`])
     : a.type === 'food' ? (a.mode === 'reset' ? [`הערכים של ${a.name} חזרו לערכי האפליקציה (בכל הימים)`, `${a.name} is back to the app's own values (on all days)`]
-      : [`הערכים של ${a.name} עודכנו בכל הימים: ${a.k} קק״ל ל-100 גרם · חלבון ${a.p} · פחמימות ${a.c} · שומן ${a.f} · ${a.gk === 'piece' ? 'יחידה' : 'מנה'} ${a.g} גרם = ${Math.round(a.k * a.g / 100)} קק״ל`, `${a.name} now counts on all days as: ${a.k} kcal per 100 g · protein ${a.p} · carbs ${a.c} · fat ${a.f} · ${a.gk === 'piece' ? 'piece' : 'serving'} ${a.g} g = ${Math.round(a.k * a.g / 100)} kcal`])
+      : [`הערכים של ${a.name} עודכנו בכל הימים. ${a.gk === 'piece' ? 'יחידה' : 'מנה'} של ${a.g} גרם: ${Math.round(a.k * a.g / 100)} קק״ל · חלבון ${perUnit(a.p, a.g)} · פחמימות ${perUnit(a.c, a.g)} · שומן ${perUnit(a.f, a.g)} (ל-100 גרם: ${Math.round(a.k * 10) / 10} קק״ל)`, `${a.name} now counts on all days as: one ${a.gk === 'piece' ? 'piece' : 'serving'} of ${a.g} g = ${Math.round(a.k * a.g / 100)} kcal · protein ${perUnit(a.p, a.g)} · carbs ${perUnit(a.c, a.g)} · fat ${perUnit(a.f, a.g)} (per 100 g: ${Math.round(a.k * 10) / 10} kcal)`])
     : a.type === 'workout' ? (a.mode === 'delete' ? [`נמחק האימון (${d})`, `Deleted the workout (${d})`] : a.mode === 'replace' ? [`עודכן האימון (${d}): ${a.text}`, `Workout updated (${d}): ${a.text}`] : [`נוסף לאימון (${d}): ${a.text}`, `Added to workout (${d}): ${a.text}`])
     : a.type === 'weight' ? (a.mode === 'delete' ? [`נמחק המשקל (${d}): ${a.prev} ק״ג`, `Deleted the weight (${d}): ${a.prev} kg`] : [`נרשם משקל (${d}): ${a.kg} ק״ג`, `Weight logged (${d}): ${a.kg} kg`])
     : a.mode === 'set' ? (a.ml ? [`המים של ${d} תוקנו ל-${fmtAmount(a.ml)}`, `Water for ${d} corrected to ${fmtAmount(a.ml)}`] : [`נמחקו המים של ${d}`, `Deleted the water of ${d}`])

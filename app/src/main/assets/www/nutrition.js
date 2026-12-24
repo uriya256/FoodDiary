@@ -334,6 +334,8 @@ function nutEditHtml() {
   </div>
   <footer>${db.nut && db.nut[r.name] ? `<button class="btn" data-act="nutReset">${icon('undo', 18)}${tr('ברירת מחדל', 'Default')}</button>` : ''}<button class="btn primary grow" data-act="nutSave">${tr('שמירה', 'Save')}</button></footer>`;
 }
+/** Which fields of the value editor the user changed since they were drawn. */
+function nutTyped() { const o = {}; ['g', 'k', 'p', 'c', 'f'].forEach(k => { const el = $(`#sheets [data-nut="${k}"]`); o[k] = !!el && el.value !== el.defaultValue; }); return o; }
 function readNutForm() {
   const val = (k) => { const el = $(`#sheets [data-nut="${k}"]`); const n = el ? parseFloat(String(el.value).replace(',', '.')) : NaN; return isNaN(n) || n < 0 ? null : n; };
   return { g: val('g'), k: val('k'), p: val('p'), c: val('c'), f: val('f') };
@@ -446,24 +448,29 @@ const NUT_ACT = {
   openNutDay() { openNutDay(); },
   openNutEdit(el) { openNutEdit(el.dataset.name); },
   nutMode(el) {
-    const f = readNutForm();
-    // keep what was typed: convert between per-100 g and per-serving
+    if (NUTED.mode === el.dataset.v) return;
+    const f = readNutForm(), t = nutTyped();
     const g = f.g || 100;
     const factor = el.dataset.v === 'serv' ? g / 100 : 100 / g;
-    if (NUTED.mode === el.dataset.v) return;
     NUTED.mode = el.dataset.v;
     replaceSheetBody('nutedit', nutEditHtml());
-    ['k', 'p', 'c', 'f'].forEach(k => { const inp = $(`#sheets [data-nut="${k}"]`); if (inp && f[k] != null) inp.value = Math.round(f[k] * factor * 10) / 10; });
-    const gi = $('#sheets [data-nut="g"]'); if (gi && f.g) gi.value = f.g;
+    // What was typed is kept, converted between per-100 g and per-serving. A field nobody touched shows the saved
+    // value itself: converting the rounded number on screen turned 130 kcal into 129.9.
+    ['k', 'p', 'c', 'f'].forEach(k => { const inp = $(`#sheets [data-nut="${k}"]`); if (inp && f[k] != null && (t[k] || t.g)) inp.value = Math.round(f[k] * factor * 10) / 10; });
+    const gi = $('#sheets [data-nut="g"]'); if (gi && f.g && t.g) gi.value = f.g;
   },
   nutSave() {
-    const f = readNutForm();
+    const f = readNutForm(), t = nutTyped();
     if (f.k == null) { toast(tr('חסרות קלוריות', 'Calories are missing')); return; }
     const g = f.g || 100;
     const to100 = NUTED.mode === 'serv' ? 100 / g : 1;
     const r = resolveFood(NUTED.name) || { name: NUTED.name };
     db.nut = db.nut || {};
-    db.nut[r.name] = { k: Math.round(f.k * to100 * 10) / 10, p: Math.round((f.p || 0) * to100 * 10) / 10, c: Math.round((f.c || 0) * to100 * 10) / 10, f: Math.round((f.f || 0) * to100 * 10) / 10, g, gk: NUTED.gk || 'serving' };
+    // kept to 3 decimals per 100 g, so that values typed for one unit come back as the same numbers (25 g, not 24.9);
+    // a field nobody touched keeps the value that is saved, not the rounded number on screen
+    const cur = NU.nutFor(r.name, r.cat || catOf(r.name), db.nut);
+    const val = (k) => (cur && cur.src && !t[k] && !(t.g && NUTED.mode === 'serv') ? cur[k] : Math.round((f[k] || 0) * to100 * 1000) / 1000);
+    db.nut[r.name] = { k: val('k'), p: val('p'), c: val('c'), f: val('f'), g, gk: NUTED.gk || 'serving' };
     nutInvalidate(); save(); closeSheet();
     if (sheetStack.find(s => s.id === 'nutday')) replaceSheetBody('nutday', nutDayHtml());
     if (sheetStack.find(s => s.id === 'foods')) replaceSheetBody('foods', foodsHtml());
