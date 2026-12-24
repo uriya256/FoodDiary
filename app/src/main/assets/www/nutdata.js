@@ -221,8 +221,13 @@ function nutFor(name, cat, user) {
     // user values replace the numbers; their weight replaces the piece or the serving they edited
     const o = Object.assign({ serving: 100, piece: 100, add: 30, u: {} }, base || {}, { k: +x.k || 0, p: +x.p || 0, c: +x.c || 0, f: +x.f || 0, src: 'user' });
     if (x.g) {
-      if (x.gk === 'piece') o.piece = x.g;
-      else { o.serving = x.g; if (!base || base.src === 'cat') { o.piece = x.g; o.add = Math.min(x.g, 30); } }
+      if (x.gk === 'piece') {
+        // a slice or a triangle that weighed what one piece weighs is that piece, so it follows the user's weight too
+        const was = o.piece, u = Object.assign({}, o.u);
+        for (const k of Object.keys(u)) if (u[k] === was) u[k] = x.g;
+        if (u['פרוסות'] == null && UNIT_G['פרוסות'] === was) u['פרוסות'] = x.g;
+        o.u = u; o.piece = x.g;
+      } else { o.serving = x.g; if (!base || base.src === 'cat') { o.piece = x.g; o.add = Math.min(x.g, 30); } }
     }
     return o;
   }

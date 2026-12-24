@@ -188,8 +188,17 @@ For a gym workout they did (exercises, sets x reps, kg, minutes): <workout date=
 - "My gym days" / "all my workouts" means the days that already have a workout line in the diary below; list them in dates. If it is unclear which days or which exercises, ask first.
 When they tell you their body weight: <weight date="YYYY-MM-DD" kg="82.4"/>
 Dates in tags are always YYYY-MM-DD; dates="…" with a comma list works in every tag.
+
+CHANGING what is already in the diary — when the user corrects or removes something that is already logged (another amount, "it was a small piece", another food, "delete the pizza", "that was dinner, not lunch"):
+- Food: rewrite that whole meal with <log date="YYYY-MM-DD" meal="lunch" mode="replace">the meal's full corrected list</log>. Copy every other item of that meal exactly as the diary shows it; an item you leave out is deleted. Do NOT also add the corrected item with a normal <log>.
+- To empty a meal: <log date="YYYY-MM-DD" meal="lunch" mode="delete"/>
+- To move food to another meal or day: mode="replace" on the meal it is in (without it), and a normal <log> for where it belongs.
+- Water: <water date="YYYY-MM-DD" ml="1500" mode="set"/> makes that day's total 1500 ml (ml="0" clears it).
+- Weight: a new <weight> for the same date replaces the old one; <weight date="YYYY-MM-DD" mode="delete"/> removes it.
+- The nutrition values of a food itself, when the user states them (from a package, for example): <food name="יוגורט" per="100g" kcal="62" protein="4.5" carbs="5" fat="3"/>, or for one unit: <food name="לחם" per="unit" grams="30" kcal="75"/> (grams = the weight of one unit or serving; give only what the user said). This changes how the food counts on EVERY day, so use it only for the food in general, never for one meal; <food name="…" mode="reset"/> goes back to the app's values.
+Change only what the user asked for. If it is not clear which day, meal or item they mean, ask first.
 If the meal isn't clear, choose by time (before 11:00 breakfast, 11–16 lunch, 16–21 dinner, otherwise snack). Don't log things they only plan or consider eating.` : `
-LOGGING from the chat is turned OFF in the app settings, so you cannot change the diary. If the user asks you to log or change something, tell them to turn on "${tr('לרשום ליומן מה שאני מספר בצ׳אט', 'Log what I tell the chat into the diary')}" in ${tr('הגדרות › צ׳אט AI', 'Settings › AI chat')}.`}
+LOGGING from the chat is turned OFF in the app settings, so you cannot change the diary. If the user asks you to log or change something, tell them to turn on "${tr('לרשום ולתקן ביומן מה שאני מספר בצ׳אט', 'Log and correct the diary from what I tell the chat')}" in ${tr('הגדרות › צ׳אט AI', 'Settings › AI chat')}.`}
 Tags are hidden from the user and handled by the app; mention briefly in words what you saved or logged.
 IMPORTANT: the diary changes ONLY through tags. Never say that you logged, added, updated, changed or deleted something unless the matching tags are in this same reply. If you cannot do something with the tags below, say so honestly.
 
@@ -218,7 +227,7 @@ function aiContents() {
 }
 
 /* ---------- tags the model writes ---------- */
-const TAG_RE = /<(remember)>([\s\S]*?)<\/remember>|<forget\s+id="([^"]+)"\s*\/?>(?:<\/forget>)?|<log\s+([^>]*)>([\s\S]*?)<\/log>|<water\s+([^>]*?)\/?>(?:<\/water>)?|<workout\b([^>]*?)(?:\/>|>([\s\S]*?)<\/workout>)|<weight\s+([^>]*?)\/?>(?:<\/weight>)?/g;
+const TAG_RE = /<(remember)>([\s\S]*?)<\/remember>|<forget\s+id="([^"]+)"\s*\/?>(?:<\/forget>)?|<log\b([^>]*?)(?:\/>|>([\s\S]*?)<\/log>)|<water\s+([^>]*?)\/?>(?:<\/water>)?|<workout\b([^>]*?)(?:\/>|>([\s\S]*?)<\/workout>)|<weight\s+([^>]*?)\/?>(?:<\/weight>)?|<food\s+([^>]*?)\/?>(?:<\/food>)?/g;
 function attrs(s) { const o = {}; String(s || '').replace(/(\w+)\s*=\s*["“”']([^"“”']*)["“”']/g, (m, k, v) => { o[k.toLowerCase()] = v; }); return o; }
 /** "2026-11-03", "3/11/2026", "03.11.26", "3/11" -> ISO date, or null. */
 function tagDate(v) {
@@ -243,8 +252,73 @@ function tagDates(a) {
 }
 function stripTags(text) {
   return text.replace(TAG_RE, '')
-    .replace(/<(remember|log|water|forget|workout|weight)\b[^]*$/i, '') // a tag still streaming in
+    .replace(/<(remember|log|water|forget|workout|weight|food)\b[^]*$/i, '') // a tag still streaming in
     .replace(/\n{3,}/g, '\n\n').trim();
+}
+/**
+ * Makes one meal of a day exactly the list the model wrote (an empty list empties it). Entries that did not change
+ * stay untouched, with their ids and product values; the same food with another amount keeps its product values.
+ * Returns what the meal was before and a short text of what changed, or null when nothing changed.
+ */
+function replaceMeal(date, meal, items) {
+  const day = getDay(date, items.length > 0);
+  const old = day ? (day.meals[meal] || []) : [];
+  if (!day || (!old.length && !items.length)) return null;
+  const prev = clone(old);
+  const shown = (it) => P.formatItem(it.amb && it.said ? Object.assign({}, it, { name: it.said }) : it);
+  const key = (it) => shown(it).toLowerCase().replace(/[\s,.;]+/g, ' ').trim();
+  const food = (it) => { const r = resolveFood(it.name); return nk(r ? r.name : it.name); };
+  const pool = old.slice(), slots = [], fresh = [];
+  for (const it of items) {
+    const k = pool.findIndex(o => key(o) === key(it));
+    if (k >= 0) slots.push(pool.splice(k, 1)[0]); else { slots.push(null); fresh.push(it); }
+  }
+  if (!fresh.length && !pool.length) return null;   // the same meal, maybe in another order
+  day.meals[meal] = [];
+  const added = fresh.length ? addItemsToMeal(date, meal, fresh, true, true) : [];
+  const changed = [], plus = [];
+  for (const it of added) {
+    const k = pool.findIndex(o => food(o) === food(it));
+    if (k >= 0) { const o = pool.splice(k, 1)[0]; if (o.prod && !it.prod) it.prod = o.prod; changed.push(`${shown(o)} ${tr('←', '→')} ${shown(it)}`); }
+    else plus.push(shown(it));
+  }
+  let n = 0;
+  getDay(date, true).meals[meal] = slots.map(x => x || added[n++]);
+  if (!items.length) cleanupDay(date);
+  save();
+  const parts = changed.slice();
+  if (plus.length) parts.push(tr('נוסף: ', 'added: ') + plus.join(', '));
+  if (pool.length) parts.push(tr('נמחק: ', 'removed: ') + pool.map(shown).join(', '));
+  return { prev, text: parts.join(' · ') };
+}
+/**
+ * <food name="…" per="100g|unit" kcal protein carbs fat grams/> — the values the app counts for a food, on every day
+ * (the same thing the value editor saves); mode="reset" goes back to the app's own values.
+ */
+function setFoodValues(a) {
+  const name = String(a.name || '').trim();
+  if (!name) return null;
+  const r = resolveFood(name) || { name, cat: catOf(name) };
+  db.nut = db.nut || {};
+  const prev = db.nut[r.name] ? clone(db.nut[r.name]) : null;
+  if (/^(reset|delete|default|remove|clear)$/i.test(a.mode || '')) {
+    if (!prev) return null;
+    delete db.nut[r.name]; nutInvalidate(); save();
+    return { type: 'food', mode: 'reset', name: r.name, prev };
+  }
+  const num = (...v) => { for (const x of v) { const y = parseFloat(String(x == null ? '' : x).replace(',', '.')); if (isFinite(y) && y >= 0) return y; } return null; };
+  const cur = NU.nutFor(r.name, r.cat, db.nut) || { k: 0, p: 0, c: 0, f: 0, serving: 100, piece: 100 };
+  const gk = (prev && prev.gk) || NU.editWeightKey(cur);
+  const inG = num(a.grams, a.g, a.weight);
+  const g = inG > 0 ? inG : (cur[gk] || 100);
+  const to100 = /^(unit|piece|serving|portion|one|1)$/i.test(a.per || '') ? 100 / g : 1;
+  const inK = num(a.kcal, a.k, a.calories), inP = num(a.protein, a.p), inC = num(a.carbs, a.c), inF = num(a.fat, a.f);
+  if (inK == null && inP == null && inC == null && inF == null && !(inG > 0)) return null;
+  const v = (x, was) => Math.round((x == null ? (+was || 0) : x * to100) * 10) / 10;
+  const e = { k: v(inK, cur.k), p: v(inP, cur.p), c: v(inC, cur.c), f: v(inF, cur.f), g, gk };
+  if (!(e.k > 0) || e.k > 900 || e.p > 100 || e.c > 100 || e.f > 100 || g > 2000) return null;   // not values of a food
+  db.nut[r.name] = e; nutInvalidate(); save();
+  return { type: 'food', name: r.name, prev, k: e.k, p: e.p, c: e.c, f: e.f, g: e.g, gk };
 }
 function applyTags(raw, msg) {
   const actions = [];
@@ -261,16 +335,36 @@ function applyTags(raw, msg) {
     } else if (m[4] != null && aiSet().allowLog) {
       const a = attrs(m[4]);
       const meal = MEALS.includes(a.meal) ? a.meal : 'snack';
+      const mode = /^(replace|set|update|edit|change)$/i.test(a.mode || '') ? 'replace' : /^(delete|remove|clear)$/i.test(a.mode || '') ? 'delete' : 'add';
       for (const date of tagDates(a)) {
-        const items = P.parseItems(m[5] || '', lex());
-        if (!items.length) break;
-        const added = addItemsToMeal(date, meal, items, true, true);
-        actions.push({ type: 'log', date, meal, ids: added.map(x => x.id), text: added.map(x => P.formatItem(x)).join(', ') });
+        const items = mode === 'delete' ? [] : P.parseItems(m[5] || '', lex());
+        if (mode === 'add') {
+          if (!items.length) break;
+          const added = addItemsToMeal(date, meal, items, true, true);
+          actions.push({ type: 'log', date, meal, ids: added.map(x => x.id), text: added.map(x => P.formatItem(x)).join(', ') });
+          continue;
+        }
+        // a change must name its meal (a guessed one could rewrite the wrong meal), and an empty "replace" changes nothing
+        if (!MEALS.includes(a.meal) || (mode === 'replace' && !items.length)) continue;
+        const r = replaceMeal(date, meal, items);
+        if (r) actions.push({ type: 'log', mode, date, meal, prev: r.prev, text: r.text });
       }
     } else if (m[6] != null && aiSet().allowLog) {
       const a = attrs(m[6]);
       const ml = Math.round(+a.ml || 0);
-      if (ml > 0 && ml <= 5000) for (const date of tagDates(a)) {
+      if (/^(set|replace|update|total|delete|clear)$/i.test(a.mode || '')) {
+        // the day's total becomes this amount; without a readable number nothing changes (only "delete" clears)
+        const clear = /^(delete|clear)$/i.test(a.mode), given = /^\s*\d+(?:[.,]\d+)?\s*$/.test(a.ml || '');
+        const to = clear ? 0 : ml;
+        if ((clear || given) && to >= 0 && to <= 10000) for (const date of tagDates(a)) {
+          const d = getDay(date, to > 0);
+          if (!d || drinksMl(d) === to) continue;
+          const prev = clone(d.drinks || []);
+          d.drinks = to > 0 ? [{ t: null, ml: to }] : [];
+          if (!to) cleanupDay(date);
+          actions.push({ type: 'water', mode: 'set', date, ml: to, prev });
+        }
+      } else if (ml > 0 && ml <= 5000) for (const date of tagDates(a)) {
         const d = getDay(date, true); d.drinks = d.drinks || [];
         const t = date === todayISO() ? nowHHMM() : null;
         d.drinks.push({ t, ml }); actions.push({ type: 'water', date, ml, t });
@@ -302,7 +396,11 @@ function applyTags(raw, msg) {
     } else if (m[9] != null && aiSet().allowLog) {
       const a = attrs(m[9]);
       const kg = parseFloat(String(a.kg || '').replace(',', '.'));
-      if (kg >= 20 && kg <= 400) for (const date of tagDates(a)) { const prev = weightOn(date); setWeight(date, kg); actions.push({ type: 'weight', date, kg, prev }); }
+      if (/^(delete|remove|clear)$/i.test(a.mode || '')) { for (const date of tagDates(a)) { const prev = weightOn(date); if (prev) { setWeight(date, 0); actions.push({ type: 'weight', mode: 'delete', date, prev }); } } }
+      else if (kg >= 20 && kg <= 400) for (const date of tagDates(a)) { const prev = weightOn(date); setWeight(date, kg); actions.push({ type: 'weight', date, kg, prev }); }
+    } else if (m[10] != null && aiSet().allowLog) {
+      const act = setFoodValues(attrs(m[10]));
+      if (act) actions.push(act);
     }
   }
   msg.actions = actions;
@@ -313,7 +411,10 @@ function undoAction(msg, i) {
   const ai = aiDb();
   if (a.type === 'remember') ai.memory = ai.memory.filter(x => x.id !== a.id);
   else if (a.type === 'forget' && a.fact) ai.memory.push(a.fact);
+  else if (a.type === 'log' && (a.mode === 'replace' || a.mode === 'delete')) { const d = getDay(a.date, true); d.meals[a.meal] = clone(a.prev || []); cleanupDay(a.date); }
   else if (a.type === 'log') { const d = getDay(a.date, false); if (d) { d.meals[a.meal] = d.meals[a.meal].filter(x => !a.ids.includes(x.id)); cleanupDay(a.date); } }
+  else if (a.type === 'food') { db.nut = db.nut || {}; if (a.prev) db.nut[a.name] = clone(a.prev); else delete db.nut[a.name]; nutInvalidate(); }
+  else if (a.type === 'water' && a.mode === 'set') { const d = getDay(a.date, true); d.drinks = clone(a.prev || []); cleanupDay(a.date); }
   else if (a.type === 'workout') {
     if (a.mode === 'replace' || a.mode === 'delete') {
       const d = getDay(a.date, !!a.prev);
@@ -349,11 +450,16 @@ function actionCard(msg, i) {
   const d = a.date ? P.displayDate(a.date) : '';
   const label = a.type === 'remember' ? [`נשמר בזיכרון: ${a.text}`, `Remembered: ${a.text}`]
     : a.type === 'forget' ? [`נמחק מהזיכרון: ${a.text}`, `Forgot: ${a.text}`]
+    : a.type === 'log' && a.mode === 'delete' ? [`נמחק מה שנרשם ב${mealName} (${d}): ${a.text.replace(/^נמחק: |^removed: /, '')}`, `Deleted what was logged for ${mealName} (${d}): ${a.text.replace(/^נמחק: |^removed: /, '')}`]
+    : a.type === 'log' && a.mode === 'replace' ? [`תוקן ב${mealName} (${d}): ${a.text}`, `Corrected in ${mealName} (${d}): ${a.text}`]
     : a.type === 'log' ? [`נוסף ל${mealName} (${d}): ${a.text}`, `Added to ${mealName} (${d}): ${a.text}`]
+    : a.type === 'food' ? (a.mode === 'reset' ? [`הערכים של ${a.name} חזרו לערכי האפליקציה (בכל הימים)`, `${a.name} is back to the app's own values (on all days)`]
+      : [`הערכים של ${a.name} עודכנו בכל הימים: ${a.k} קק״ל ל-100 גרם · חלבון ${a.p} · פחמימות ${a.c} · שומן ${a.f} · ${a.gk === 'piece' ? 'יחידה' : 'מנה'} ${a.g} גרם = ${Math.round(a.k * a.g / 100)} קק״ל`, `${a.name} now counts on all days as: ${a.k} kcal per 100 g · protein ${a.p} · carbs ${a.c} · fat ${a.f} · ${a.gk === 'piece' ? 'piece' : 'serving'} ${a.g} g = ${Math.round(a.k * a.g / 100)} kcal`])
     : a.type === 'workout' ? (a.mode === 'delete' ? [`נמחק האימון (${d})`, `Deleted the workout (${d})`] : a.mode === 'replace' ? [`עודכן האימון (${d}): ${a.text}`, `Workout updated (${d}): ${a.text}`] : [`נוסף לאימון (${d}): ${a.text}`, `Added to workout (${d}): ${a.text}`])
-    : a.type === 'weight' ? [`נרשם משקל (${d}): ${a.kg} ק״ג`, `Weight logged (${d}): ${a.kg} kg`]
+    : a.type === 'weight' ? (a.mode === 'delete' ? [`נמחק המשקל (${d}): ${a.prev} ק״ג`, `Deleted the weight (${d}): ${a.prev} kg`] : [`נרשם משקל (${d}): ${a.kg} ק״ג`, `Weight logged (${d}): ${a.kg} kg`])
+    : a.mode === 'set' ? (a.ml ? [`המים של ${d} תוקנו ל-${fmtAmount(a.ml)}`, `Water for ${d} corrected to ${fmtAmount(a.ml)}`] : [`נמחקו המים של ${d}`, `Deleted the water of ${d}`])
     : [`נוספו ${fmtAmount(a.ml)} מים (${d})`, `Added ${fmtAmount(a.ml)} of water (${d})`];
-  const ic = { remember: 'brain', forget: 'brain', log: 'book', water: 'drop', workout: 'dumbbell', weight: 'scale' }[a.type];
+  const ic = { remember: 'brain', forget: 'brain', log: 'book', water: 'drop', workout: 'dumbbell', weight: 'scale', food: 'flame' }[a.type];
   return `<div class="aact ${a.undone ? 'undone' : ''}">${icon(ic, 16)}<span class="grow">${a.type === 'workout' ? gymHtml(tr(label[0], label[1])) : esc(tr(label[0], label[1]))}</span>${a.undone ? `<span class="small">${tr('בוטל', 'Undone')}</span>` : `<button class="linkbtn" data-act="aiUndo" data-id="${msg.id}" data-i="${i}">${tr('ביטול', 'Undo')}</button>`}</div>`;
 }
 /** Many days changed the same way in one reply show as one card with one undo. */
@@ -363,7 +469,7 @@ function actionCards(m) {
   for (let i = 0; i < acts.length;) {
     let j = i + 1;
     const a = acts[i];
-    while (j < acts.length && acts[j].type === a.type && a.type !== 'remember' && a.type !== 'forget' && acts[j].text === a.text && acts[j].mode === a.mode && acts[j].meal === a.meal && acts[j].ml === a.ml && acts[j].kg === a.kg) j++;
+    while (j < acts.length && acts[j].type === a.type && a.type !== 'remember' && a.type !== 'forget' && a.type !== 'food' && !(a.type !== 'workout' && a.mode) && acts[j].text === a.text && acts[j].mode === a.mode && acts[j].meal === a.meal && acts[j].ml === a.ml && acts[j].kg === a.kg) j++;
     if (j - i >= 3) { h += groupCard(m, i, j); i = j; } else { for (; i < j; i++) h += actionCard(m, i); }
   }
   return h;
@@ -715,7 +821,7 @@ function aiSettingsHtml() {
       ${cm.choice ? `<div class="field"><span id="aiSpeedLbl">${tr('מודל הצ׳אט', 'Chat model')}</span>
         <div class="seg" role="group" aria-labelledby="aiSpeedLbl">${[['fast', tr('מהיר', 'Fast')], ['smart', tr('חכם', 'Smart')]].map(([v, l]) => `<button data-act="aiSpeed" data-v="${v}" aria-pressed="${(cm.fast ? 'fast' : 'smart') === v}">${l}</button>`).join('')}</div>
         <span class="small muted">${cm.fast ? tr('עונה הכי מהר. אם Google עמוס, הוא עובר לבד למודל השני.', 'Answers fastest. If Google is busy it moves to the other model by itself.') : tr('חושב יותר לפני שהוא עונה, ולכן איטי יותר.', 'Thinks more before it answers, so it is slower.')}</span></div>` : ''}
-      <div class="row between"><span>${tr('לרשום ליומן מה שאני מספר בצ׳אט', 'Log what I tell the chat into the diary')}</span>${sw('aiAllowLog', s.allowLog, tr('רישום מהצ׳אט', 'Logging from chat'))}</div>
+      <div class="row between"><span>${tr('לרשום ולתקן ביומן מה שאני מספר בצ׳אט', 'Log and correct the diary from what I tell the chat')}</span>${sw('aiAllowLog', s.allowLog, tr('רישום מהצ׳אט', 'Logging from chat'))}</div>
       <div class="row between"><span>${tr('לזכור אוטומטית מהשיחות', 'Remember automatically from chats')}</span>${sw('aiAutoMem', s.autoMemory, tr('זיכרון אוטומטי', 'Automatic memory'))}</div>
       <button class="btn" data-act="aiMemory">${icon('brain', 18)}${tr(`מה העוזר זוכר (${aiDb().memory.length})`, `What the assistant remembers (${aiDb().memory.length})`)}</button>`
     : `<div class="small muted">${tr('לא מחובר. בלשונית הצ׳אט יש הוראות חיבור חינמי.', 'Not connected. The Chat tab explains the free setup.')}</div><button class="btn soft" data-act="tab" data-id="chat">${icon('sparkle', 18)}${tr('לחיבור', 'Set up')}</button>`}
