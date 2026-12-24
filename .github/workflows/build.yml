@@ -19,30 +19,49 @@ jobs:
       - name: Download OCR language files (Hebrew + English)
         run: |
           mkdir -p app/src/main/assets/tessdata
-          curl -fsSL -o app/src/main/assets/tessdata/heb.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/heb.traineddata
-          curl -fsSL -o app/src/main/assets/tessdata/eng.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata
+          curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o app/src/main/assets/tessdata/heb.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/heb.traineddata
+          curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o app/src/main/assets/tessdata/eng.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata
           ls -la app/src/main/assets/tessdata
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      # The key lives in a GitHub Actions cache. GitHub deletes a cache that nobody read for 7 days,
+      # so keep-signing-key.yml reads it once a day.
       - name: Restore the app's signing key
         uses: actions/cache@v4
         with:
           path: signing
           key: fooddiary-signing-key-v1
+      # An app signed with another key cannot be installed over the one on the phone: it needs an uninstall,
+      # which deletes the app's data. So once a key is on record (.github/signing-cert-sha256.txt), a build never
+      # makes a new one by itself and never publishes a file signed with another one: it stops here instead.
+      # To start over with a new key on purpose: empty that file, build once, and put the fingerprint that the
+      # build prints into it.
       - name: Create the signing key (first build only)
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           mkdir -p signing
+          want=$(tr -d ' :\r\n' < .github/signing-cert-sha256.txt 2>/dev/null | tr 'A-F' 'a-f' || true)
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > signing/fooddiary.keystore
           elif [ ! -f signing/fooddiary.keystore ]; then
+            if [ -n "$want" ]; then
+              echo "::error::The app's signing key is gone from the GitHub cache. Nothing was built, so that no file signed with another key gets published. See the comment above this step in build.yml."
+              exit 1
+            fi
             keytool -genkeypair -keystore signing/fooddiary.keystore -alias fooddiary -keyalg RSA -keysize 2048 \
               -validity 12000 -storepass fooddiary -keypass fooddiary -dname "CN=FoodDiary"
           fi
-          keytool -list -keystore signing/fooddiary.keystore -storepass fooddiary | grep -i fingerprint || true
+          have=$(keytool -exportcert -keystore signing/fooddiary.keystore -storepass fooddiary -alias fooddiary | sha256sum | cut -d' ' -f1)
+          echo "This build's key (SHA-256 of the certificate): $have"
+          if [ -z "$want" ]; then
+            echo "::warning::No signing key is on record. Put this in .github/signing-cert-sha256.txt: $have"
+          elif [ "$want" != "$have" ]; then
+            echo "::error::This is not the key that earlier versions were signed with (on record: $want). Nothing was built."
+            exit 1
+          fi
       - uses: gradle/actions/setup-gradle@v4
       # APK: installs directly on the phone. AAB: the file Google Play asks for (same key = the Play upload key).
       - name: Build

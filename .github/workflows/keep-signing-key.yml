@@ -1,0 +1,52 @@
+name: Keep the signing key
+
+# The app's signing key lives in a GitHub Actions cache (see build.yml), and GitHub deletes a cache that
+# nobody read for 7 days. This reads it once a day, so it stays. Without the key, the next version could not
+# be installed over the one on the phone: it would need an uninstall, which deletes the app's data.
+# It also checks that the key is still the one on record. Nothing is built and nothing is published here.
+#
+# GitHub switches a schedule off when a public repository had no activity for 60 days. Then the schedule
+# has to be switched on again in the Actions tab, or the key is deleted a week later.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/keep-signing-key.yml'
+      - '.github/signing-cert-sha256.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - name: Read the signing key from the cache
+        uses: actions/cache/restore@v4
+        with:
+          path: signing
+          key: fooddiary-signing-key-v1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check that the key is there, and is the one on record
+        run: |
+          if [ ! -f signing/fooddiary.keystore ]; then
+            echo "::error::The app's signing key is gone from the GitHub cache."
+            exit 1
+          fi
+          want=$(tr -d ' :\r\n' < .github/signing-cert-sha256.txt | tr 'A-F' 'a-f')
+          have=$(keytool -exportcert -keystore signing/fooddiary.keystore -storepass fooddiary -alias fooddiary | sha256sum | cut -d' ' -f1)
+          echo "Key in the cache (SHA-256 of the certificate): $have"
+          if [ "$want" != "$have" ]; then
+            echo "::error::The key in the cache is not the one on record ($want)."
+            exit 1
+          fi
+          echo "The signing key is in place."
