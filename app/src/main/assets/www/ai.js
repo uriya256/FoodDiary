@@ -193,6 +193,7 @@ CHANGING what is already in the diary — when the user corrects or removes some
 - Food: rewrite that whole meal with <log date="YYYY-MM-DD" meal="lunch" mode="replace">the meal's full corrected list</log>. Copy every other item of that meal exactly as the diary shows it; an item you leave out is deleted. Do NOT also add the corrected item with a normal <log>.
 - To empty a meal: <log date="YYYY-MM-DD" meal="lunch" mode="delete"/>
 - To move food to another meal or day: mode="replace" on the meal it is in (without it), and a normal <log> for where it belongs.
+- One food on ALL days at once (replace it by another food, or rename it): <swap from="משקה קפה" to="משקה חלבון"/>. The app goes over the whole diary itself, also days that are not shown to you, and keeps the amounts. Write the food in from="…" as the diary shows it. To limit it: since="YYYY-MM-DD", until="YYYY-MM-DD", meal="breakfast". To delete a food from every day: <swap from="…" mode="delete"/>. So never say that you cannot change many days or past days: use <swap>, or dates="…" in the other tags.
 - Water: <water date="YYYY-MM-DD" ml="1500" mode="set"/> makes that day's total 1500 ml (ml="0" clears it).
 - Weight: a new <weight> for the same date replaces the old one; <weight date="YYYY-MM-DD" mode="delete"/> removes it.
 - The nutrition values of a food itself, when the user states them (from a package, for example): <food name="יוגורט" per="100g" kcal="62" protein="4.5" carbs="5" fat="3"/>, or for one unit: <food name="לחם" per="unit" grams="30" kcal="75"/> (grams = the weight of one unit or serving; give only what the user said). This changes how the food counts on EVERY day, so use it only for the food in general, never for one meal; <food name="…" mode="reset"/> goes back to the app's values.
@@ -227,7 +228,7 @@ function aiContents() {
 }
 
 /* ---------- tags the model writes ---------- */
-const TAG_RE = /<(remember)>([\s\S]*?)<\/remember>|<forget\s+id="([^"]+)"\s*\/?>(?:<\/forget>)?|<log\b([^>]*?)(?:\/>|>([\s\S]*?)<\/log>)|<water\s+([^>]*?)\/?>(?:<\/water>)?|<workout\b([^>]*?)(?:\/>|>([\s\S]*?)<\/workout>)|<weight\s+([^>]*?)\/?>(?:<\/weight>)?|<food\s+([^>]*?)\/?>(?:<\/food>)?/g;
+const TAG_RE = /<(remember)>([\s\S]*?)<\/remember>|<forget\s+id="([^"]+)"\s*\/?>(?:<\/forget>)?|<log\b([^>]*?)(?:\/>|>([\s\S]*?)<\/log>)|<water\s+([^>]*?)\/?>(?:<\/water>)?|<workout\b([^>]*?)(?:\/>|>([\s\S]*?)<\/workout>)|<weight\s+([^>]*?)\/?>(?:<\/weight>)?|<food\s+([^>]*?)\/?>(?:<\/food>)?|<swap\s+([^>]*?)\/?>(?:<\/swap>)?/g;
 function attrs(s) { const o = {}; String(s || '').replace(/(\w+)\s*=\s*["“”']([^"“”']*)["“”']/g, (m, k, v) => { o[k.toLowerCase()] = v; }); return o; }
 /** "2026-11-03", "3/11/2026", "03.11.26", "3/11" -> ISO date, or null. */
 function tagDate(v) {
@@ -252,7 +253,7 @@ function tagDates(a) {
 }
 function stripTags(text) {
   return text.replace(TAG_RE, '')
-    .replace(/<(remember|log|water|forget|workout|weight|food)\b[^]*$/i, '') // a tag still streaming in
+    .replace(/<(remember|log|water|forget|workout|weight|food|swap)\b[^]*$/i, '') // a tag still streaming in
     .replace(/\n{3,}/g, '\n\n').trim();
 }
 /**
@@ -319,6 +320,75 @@ function setFoodValues(a) {
   if (!(e.k > 0) || e.k > 900 || e.p > 100 || e.c > 100 || e.f > 100 || g > 2000) return null;   // not values of a food
   db.nut[r.name] = e; nutInvalidate(); save();
   return { type: 'food', name: r.name, prev, k: e.k, p: e.p, c: e.c, f: e.f, g: e.g, gk };
+}
+/**
+ * <swap from="משקה קפה" to="משקה חלבון"/> — every entry of one food, on all days (or since/until, or one meal),
+ * becomes another food; the amounts stay. mode="delete" removes the entries instead. The app does it itself, so it
+ * also reaches days the model was not shown. Returns the action (with what is needed to undo it), or null.
+ */
+function swapFood(a) {
+  const from = String(a.from || '').trim();
+  const del = /^(delete|remove|clear)$/i.test(a.mode || '');
+  if (!from) return null;
+  const L = lex();
+  const canon = (x) => { const k = nk(NU.stripSize(x) || x); return nk(L.aliases[k] || k); };
+  const sizeOf = (name) => (NU.stripSize(name) !== name ? String(name).split(/\s+/).filter(w => NU.stripSize(w) === '').join(' ') : '');
+  const want = canon(from);
+  let to = null;
+  if (!del) {
+    // one food becomes one food. A name of two known words ("חלב שקדים") is read as two foods; here it is one name.
+    const parsed = /[,;+]/.test(a.to || '') ? [] : P.parseItems(String(a.to || ''), L);
+    if (!parsed.length || parsed.some((x, k) => k > 0 && (x.qty != null || x.unit))) return null;
+    to = parsed.length === 1 ? parsed[0] : { name: parsed.map(x => x.said || x.name).join(' '), qty: parsed[0].qty, unit: parsed[0].unit };
+    if (canon(to.name) === want) return null;
+  }
+  // Two foods written side by side used to be read as two entries ("משקה קפה" -> "משקה", "קפה"). When no entry has
+  // the whole name, such a pair in a row is what the user sees as that food.
+  const words = from.split(/\s+/).filter(Boolean);
+  const run = words.length >= 2 ? words.map(w => { const q = P.parseItems(w, L); return q.length === 1 && resolveFood(q[0].name) ? canon(q[0].name) : null; }) : [];
+  const since = tagDate(a.since), until = tagDate(a.until), meals = MEALS.includes(a.meal) ? [a.meal] : MEALS;
+  const dates = Object.keys(db.days).filter(d => !(since && d < since) && !(until && d > until)).sort();
+  const changes = [], touched = [];
+  let n = 0;
+  // the new food takes the place of an entry: its amount, its extras and its size word stay
+  const put = (it, size, extra) => {
+    it.name = to.name + (size && NU.stripSize(to.name) === to.name ? ' ' + size : '');
+    if (to.said) it.said = to.said; else delete it.said;
+    if (to.qty != null || to.unit) { it.qty = to.qty == null ? null : to.qty; it.unit = to.unit || null; }
+    if (extra && extra.length) it.with = (it.with || []).concat(extra);
+    delete it.amb; delete it.prod;
+    touched.push(it);
+  };
+  const each = (fn) => { for (const date of dates) { for (const meal of meals) fn(date, meal, db.days[date].meals[meal] || []); } };
+  // changes are noted from the end of each meal to its start, so that undoing them in reverse puts entries back in order
+  each((date, meal, list) => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const it = list[i];
+      const main = canon(it.name) === want || (it.said && canon(it.said) === want);
+      const wi = (it.with || []).map((w, k) => (canon(w) === want ? k : -1)).filter(k => k >= 0);
+      if (!main && !wi.length) continue;
+      changes.push({ date, meal, idx: i, prev: clone(it) }); n++;
+      if (main && del) { list.splice(i, 1); continue; }
+      if (main) put(it, sizeOf(it.name));
+      if (wi.length) it.with = del ? it.with.filter((w, k) => !wi.includes(k)) : it.with.map((w, k) => (wi.includes(k) ? to.name : w));
+    }
+  });
+  if (!n && run.length >= 2 && run.every(Boolean)) each((date, meal, list) => {
+    for (let i = list.length - run.length; i >= 0; i--) {
+      if (!run.every((r, j) => canon(list[i + j].name) === r && (j === 0 || (list[i + j].qty == null && !list[i + j].unit)))) continue;
+      const part = list.slice(i, i + run.length);
+      for (let j = run.length - 1; j >= 0; j--) changes.push({ date, meal, idx: i + j, prev: clone(list[i + j]) });
+      n++;
+      if (del) { list.splice(i, run.length); }
+      else { list.splice(i + 1, run.length - 1); put(list[i], part.map(x => sizeOf(x.name)).find(Boolean) || '', part.slice(1).flatMap(x => x.with || [])); }
+      i -= run.length - 1;
+    }
+  });
+  if (!n) return null;
+  if (del) dates.forEach(cleanupDay);
+  if (touched.length) { learnFoods(touched); if (typeof nutAiAuto === 'function') nutAiAuto([touched[0]]); }
+  nutInvalidate(); save();
+  return { type: 'swap', mode: del ? 'delete' : 'swap', from, to: to ? to.name : '', n, days: new Set(changes.map(c => c.date)).size, changes };
 }
 function applyTags(raw, msg) {
   const actions = [];
@@ -401,6 +471,9 @@ function applyTags(raw, msg) {
     } else if (m[10] != null && aiSet().allowLog) {
       const act = setFoodValues(attrs(m[10]));
       if (act) actions.push(act);
+    } else if (m[11] != null && aiSet().allowLog) {
+      const act = swapFood(attrs(m[11]));
+      if (act) actions.push(act);
     }
   }
   msg.actions = actions;
@@ -413,6 +486,15 @@ function undoAction(msg, i) {
   else if (a.type === 'forget' && a.fact) ai.memory.push(a.fact);
   else if (a.type === 'log' && (a.mode === 'replace' || a.mode === 'delete')) { const d = getDay(a.date, true); d.meals[a.meal] = clone(a.prev || []); cleanupDay(a.date); }
   else if (a.type === 'log') { const d = getDay(a.date, false); if (d) { d.meals[a.meal] = d.meals[a.meal].filter(x => !a.ids.includes(x.id)); cleanupDay(a.date); } }
+  else if (a.type === 'swap') {
+    // put every entry back as it was: changed ones by their id, deleted ones at the place they had (first to last)
+    for (const c of (a.changes || []).slice().reverse()) {
+      const d = getDay(c.date, true), list = d.meals[c.meal];
+      const k = list.findIndex(x => x.id === c.prev.id);
+      if (k >= 0) list[k] = clone(c.prev); else list.splice(Math.min(c.idx, list.length), 0, clone(c.prev));
+    }
+    nutInvalidate();
+  }
   else if (a.type === 'food') { db.nut = db.nut || {}; if (a.prev) db.nut[a.name] = clone(a.prev); else delete db.nut[a.name]; nutInvalidate(); }
   else if (a.type === 'water' && a.mode === 'set') { const d = getDay(a.date, true); d.drinks = clone(a.prev || []); cleanupDay(a.date); }
   else if (a.type === 'workout') {
@@ -453,13 +535,15 @@ function actionCard(msg, i) {
     : a.type === 'log' && a.mode === 'delete' ? [`נמחק מה שנרשם ב${mealName} (${d}): ${a.text.replace(/^נמחק: |^removed: /, '')}`, `Deleted what was logged for ${mealName} (${d}): ${a.text.replace(/^נמחק: |^removed: /, '')}`]
     : a.type === 'log' && a.mode === 'replace' ? [`תוקן ב${mealName} (${d}): ${a.text}`, `Corrected in ${mealName} (${d}): ${a.text}`]
     : a.type === 'log' ? [`נוסף ל${mealName} (${d}): ${a.text}`, `Added to ${mealName} (${d}): ${a.text}`]
+    : a.type === 'swap' ? (a.mode === 'delete' ? [`${a.from} נמחק מהיומן: ${a.n} רישומים ב-${a.days} ימים`, `${a.from} was deleted from the diary: ${a.n} entries on ${a.days} days`]
+      : [`${a.from} הוחלף ב${a.to}: ${a.n} רישומים ב-${a.days} ימים`, `${a.from} was replaced by ${a.to}: ${a.n} entries on ${a.days} days`])
     : a.type === 'food' ? (a.mode === 'reset' ? [`הערכים של ${a.name} חזרו לערכי האפליקציה (בכל הימים)`, `${a.name} is back to the app's own values (on all days)`]
       : [`הערכים של ${a.name} עודכנו בכל הימים: ${a.k} קק״ל ל-100 גרם · חלבון ${a.p} · פחמימות ${a.c} · שומן ${a.f} · ${a.gk === 'piece' ? 'יחידה' : 'מנה'} ${a.g} גרם = ${Math.round(a.k * a.g / 100)} קק״ל`, `${a.name} now counts on all days as: ${a.k} kcal per 100 g · protein ${a.p} · carbs ${a.c} · fat ${a.f} · ${a.gk === 'piece' ? 'piece' : 'serving'} ${a.g} g = ${Math.round(a.k * a.g / 100)} kcal`])
     : a.type === 'workout' ? (a.mode === 'delete' ? [`נמחק האימון (${d})`, `Deleted the workout (${d})`] : a.mode === 'replace' ? [`עודכן האימון (${d}): ${a.text}`, `Workout updated (${d}): ${a.text}`] : [`נוסף לאימון (${d}): ${a.text}`, `Added to workout (${d}): ${a.text}`])
     : a.type === 'weight' ? (a.mode === 'delete' ? [`נמחק המשקל (${d}): ${a.prev} ק״ג`, `Deleted the weight (${d}): ${a.prev} kg`] : [`נרשם משקל (${d}): ${a.kg} ק״ג`, `Weight logged (${d}): ${a.kg} kg`])
     : a.mode === 'set' ? (a.ml ? [`המים של ${d} תוקנו ל-${fmtAmount(a.ml)}`, `Water for ${d} corrected to ${fmtAmount(a.ml)}`] : [`נמחקו המים של ${d}`, `Deleted the water of ${d}`])
     : [`נוספו ${fmtAmount(a.ml)} מים (${d})`, `Added ${fmtAmount(a.ml)} of water (${d})`];
-  const ic = { remember: 'brain', forget: 'brain', log: 'book', water: 'drop', workout: 'dumbbell', weight: 'scale', food: 'flame' }[a.type];
+  const ic = { remember: 'brain', forget: 'brain', log: 'book', water: 'drop', workout: 'dumbbell', weight: 'scale', food: 'flame', swap: 'book' }[a.type];
   return `<div class="aact ${a.undone ? 'undone' : ''}">${icon(ic, 16)}<span class="grow">${a.type === 'workout' ? gymHtml(tr(label[0], label[1])) : esc(tr(label[0], label[1]))}</span>${a.undone ? `<span class="small">${tr('בוטל', 'Undone')}</span>` : `<button class="linkbtn" data-act="aiUndo" data-id="${msg.id}" data-i="${i}">${tr('ביטול', 'Undo')}</button>`}</div>`;
 }
 /** Many days changed the same way in one reply show as one card with one undo. */
@@ -469,7 +553,7 @@ function actionCards(m) {
   for (let i = 0; i < acts.length;) {
     let j = i + 1;
     const a = acts[i];
-    while (j < acts.length && acts[j].type === a.type && a.type !== 'remember' && a.type !== 'forget' && a.type !== 'food' && !(a.type !== 'workout' && a.mode) && acts[j].text === a.text && acts[j].mode === a.mode && acts[j].meal === a.meal && acts[j].ml === a.ml && acts[j].kg === a.kg) j++;
+    while (j < acts.length && acts[j].type === a.type && a.type !== 'remember' && a.type !== 'forget' && a.type !== 'food' && a.type !== 'swap' && !(a.type !== 'workout' && a.mode) && acts[j].text === a.text && acts[j].mode === a.mode && acts[j].meal === a.meal && acts[j].ml === a.ml && acts[j].kg === a.kg) j++;
     if (j - i >= 3) { h += groupCard(m, i, j); i = j; } else { for (; i < j; i++) h += actionCard(m, i); }
   }
   return h;

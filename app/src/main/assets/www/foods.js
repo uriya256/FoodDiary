@@ -146,6 +146,8 @@ const FOOD_LINES = `
 הפוך|drink|קפוצ׳ינו,קפוצינו,לאטה
 מיץ|drink|מיץ תפוזים,מיץ טבעי
 משקה|drink|שתייה מתוקה,קולה,קוקה קולה
+משקה חלבון|drink|משקאות חלבון,שייק חלבון,משקה פרוטאין
+משקה קפה|drink|משקאות קפה
 סוכר|sweet|
 שוקולד|sweet|
 עוגה|sweet|עוגות
@@ -281,6 +283,7 @@ coffee|drink|espresso,black coffee
 cappuccino|drink|latte,flat white
 juice|drink|orange juice
 soft drink|drink|cola,coke,soda
+protein shake|drink|protein drink,protein shakes,protein drinks
 sugar|sweet|
 chocolate|sweet|
 cake|sweet|
