@@ -1,11 +1,12 @@
 name: Keep the signing key
 
-# Looks after the app's signing key once a day. Nothing is built and nothing is published here.
+# Looks after the app's signing key, three times a day. Nothing is built and nothing is published here.
 # Without the key, the next version could not be installed over the one on the phone: it would need an
 # uninstall, which deletes the app's data.
 #
 # While the key lives in a GitHub Actions cache (see build.yml): GitHub deletes a cache that nobody read
 # for 7 days, so this reads it, and checks that it is still the key on record.
+# It can also be started by hand: Actions, "Keep the signing key", Run workflow.
 # Once the key is kept as the secret KEYSTORE_B64 (move-signing-key.yml): this checks that the secret
 # holds the key on record, and leaves the cache alone, so that GitHub removes the old copy by itself.
 # If the secret holds something else, the copy in the cache is still read, so that it is not lost.
@@ -14,7 +15,10 @@ name: Keep the signing key
 # has to be switched on again in the Actions tab. That matters only while the key is still in the cache.
 on:
   schedule:
+    # three times a day: GitHub sometimes skips a scheduled run, and one run a week is enough to keep the key
     - cron: '17 3 * * *'
+    - cron: '43 11 * * *'
+    - cron: '51 19 * * *'
   push:
     branches: [main]
     paths:

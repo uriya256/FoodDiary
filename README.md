@@ -49,7 +49,7 @@
 
 ## מפתח החתימה
 כל גרסה חייבת להיות חתומה באותו מפתח, אחרת אי אפשר להתקין אותה מעל הקיימת (צריך להסיר, וזה מוחק את הנתונים ואת תמונות ההתקדמות). טביעת האצבע של המפתח רשומה ב-`.github/signing-cert-sha256.txt`, ובנייה שהמפתח שלה חסר או שונה נעצרת בלי לפרסם כלום.
-המפתח נוצר בבנייה הראשונה ונשמר במטמון של GitHub Actions, ש-GitHub מוחק אחרי 7 ימים בלי שימוש; לכן "Keep the signing key" קורא אותו פעם ביום. המקום הנכון למפתח הוא Secret של המאגר, וההעברה נעשית פעם אחת:
+המפתח נוצר בבנייה הראשונה ונשמר במטמון של GitHub Actions, ש-GitHub מוחק אחרי 7 ימים בלי שימוש; לכן "Keep the signing key" קורא אותו שלוש פעמים ביום (ואפשר גם להפעיל אותו ידנית מלשונית Actions). המקום הנכון למפתח הוא Secret של המאגר, וההעברה נעשית פעם אחת:
 1. יוצרים טוקן ב-`github.com/settings/personal-access-tokens/new`: Repository access › Only select repositories › FoodDiary, Permissions › Secrets › Read and write, Expiration › 7 days.
 2. במאגר: Settings › Secrets and variables › Actions › New repository secret, בשם `SECRETS_TOKEN`, ומדביקים את הטוקן.
 3. Actions › Move the signing key to a secret › Run workflow.
