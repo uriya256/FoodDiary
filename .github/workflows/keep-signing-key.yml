@@ -1,12 +1,17 @@
 name: Keep the signing key
 
-# The app's signing key lives in a GitHub Actions cache (see build.yml), and GitHub deletes a cache that
-# nobody read for 7 days. This reads it once a day, so it stays. Without the key, the next version could not
-# be installed over the one on the phone: it would need an uninstall, which deletes the app's data.
-# It also checks that the key is still the one on record. Nothing is built and nothing is published here.
+# Looks after the app's signing key once a day. Nothing is built and nothing is published here.
+# Without the key, the next version could not be installed over the one on the phone: it would need an
+# uninstall, which deletes the app's data.
+#
+# While the key lives in a GitHub Actions cache (see build.yml): GitHub deletes a cache that nobody read
+# for 7 days, so this reads it, and checks that it is still the key on record.
+# Once the key is kept as the secret KEYSTORE_B64 (move-signing-key.yml): this checks that the secret
+# holds the key on record, and leaves the cache alone, so that GitHub removes the old copy by itself.
+# If the secret holds something else, the copy in the cache is still read, so that it is not lost.
 #
 # GitHub switches a schedule off when a public repository had no activity for 60 days. Then the schedule
-# has to be switched on again in the Actions tab, or the key is deleted a week later.
+# has to be switched on again in the Actions tab. That matters only while the key is still in the cache.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -23,20 +28,42 @@ permissions:
 jobs:
   keep:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEY_SECRET: ${{ secrets.KEYSTORE_B64 != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: .github
-      - name: Read the signing key from the cache
-        uses: actions/cache/restore@v4
-        with:
-          path: signing
-          key: fooddiary-signing-key-v1
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - name: Check the key in the secret
+        id: secret
+        if: env.HAS_KEY_SECRET == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          mkdir -p fromsecret
+          echo "$KEYSTORE_B64" | base64 -d > fromsecret/fooddiary.keystore || true
+          want=$(tr -d ' :\r\n' < .github/signing-cert-sha256.txt | tr 'A-F' 'a-f')
+          have=$(keytool -exportcert -keystore fromsecret/fooddiary.keystore -storepass fooddiary -alias fooddiary | sha256sum | cut -d' ' -f1)
+          rm -rf fromsecret
+          echo "Key in the secret (SHA-256 of the certificate): $have"
+          if [ "$want" = "$have" ]; then
+            echo "good=true" >> "$GITHUB_OUTPUT"
+            echo "The signing key is kept as the secret KEYSTORE_B64, and it is the key on record."
+          else
+            echo "::error::The secret KEYSTORE_B64 does not hold the key on record ($want). Builds will stop until this is fixed. The copy in the cache is read below, so that it is kept."
+          fi
+      - name: Read the signing key from the cache
+        if: steps.secret.outputs.good != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: signing
+          key: fooddiary-signing-key-v1
       - name: Check that the key is there, and is the one on record
+        if: steps.secret.outputs.good != 'true'
         run: |
           if [ ! -f signing/fooddiary.keystore ]; then
             echo "::error::The app's signing key is gone from the GitHub cache."
@@ -49,4 +76,5 @@ jobs:
             echo "::error::The key in the cache is not the one on record ($want)."
             exit 1
           fi
-          echo "The signing key is in place."
+          echo "The signing key is in place in the cache."
+          if [ "$HAS_KEY_SECRET" = "true" ]; then exit 1; fi

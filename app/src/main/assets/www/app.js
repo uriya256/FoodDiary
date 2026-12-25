@@ -399,8 +399,17 @@ function applyTextSize() {
   document.documentElement.style.zoom = z === 1 ? '' : String(z);
   document.documentElement.classList.toggle('big', z >= 1.15); // less room: things that sit side by side are stacked
 }
+/** The frame around the screen (settings, appearance). The colored ones take the accent color. */
+const FRAMES = [['none', 'ללא', 'None'], ['line', 'קו דק', 'Thin line'], ['double', 'קו כפול', 'Double line'], ['gold', 'זהב', 'Gold'], ['corners', 'פינות', 'Corners']];
+function frameOf() { const f = db.settings.frame; return FRAMES.some(x => x[0] === f) ? f : 'double'; }
+function applyFrame() {
+  const f = frameOf(), root = document.documentElement;
+  root.dataset.frame = f;
+  root.classList.toggle('framed', f !== 'none');
+}
 async function applyTheme() {
   applyTextSize();
+  applyFrame();
   const s = db.settings;
   const dark = isDarkTheme();
   document.documentElement.classList.toggle('dark', dark);
@@ -830,6 +839,8 @@ function viewSettings() {
     <div class="seg">${themeSeg}</div>
     <div class="field"><span>${tr('גודל הטקסט', 'Text size')}</span><div class="seg">${[['', tr('אוטומטי', 'Auto')]].concat(TEXT_SIZES.map(z => [String(z), Math.round(z * 100) + '%'])).map(([v, l]) => `<button data-act="textSize" data-v="${v}" aria-pressed="${String(s.textSize || '') === v}">${l}</button>`).join('')}</div>
       <span class="small muted">${tr('"אוטומטי" הולך לפי גודל הגופן שהוגדר בטלפון.', '"Auto" follows the font size set on the phone.')}</span></div>
+    <div class="field"><span id="frameLbl">${tr('מסגרת סביב המסך', 'Frame around the screen')}</span>
+      <div class="frames" role="group" aria-labelledby="frameLbl">${FRAMES.map(([v, he, en]) => `<button class="fr-opt" data-act="frame" data-v="${v}" aria-pressed="${frameOf() === v}"><span class="fr-prev" data-f="${v}"><i></i></span>${tr(he, en)}</button>`).join('')}</div></div>
     <div class="field"><span>${tr('צבע ראשי', 'Accent color')}</span><div class="swatches">${ACCENTS.map(c => `<button class="swatch" style="background:${c}" data-act="accent" data-v="${c}" aria-pressed="${s.accent === c}" aria-label="${tr('צבע', 'Color')} ${c}"></button>`).join('')}</div></div>
   </section>
   <section class="card stack">
@@ -1438,7 +1449,11 @@ function restoreDay(iso, snap) { if (snap) db.days[iso] = snap; else delete db.d
 function refreshAdd() { if (sheetStack.find(s => s.id === 'add')) replaceSheetBody('add', addSheetHtml()); }
 
 const ACT = {
-  tab(el) { S.tab = el.dataset.id; if (S.tab === 'today' && !sheetStack.length) { /* keep date */ } render({ anim: true }); $('#screen').scrollTop = 0; },
+  tab(el) {
+    const from = S.tab;
+    S.tab = el.dataset.id; render({ anim: true }); $('#screen').scrollTop = 0;
+    if (S.tab === 'chat' && from !== 'chat') aiEnterAsk();
+  },
   prevDay() { setDate(addDays(S.date, -1)); },
   nextDay() { setDate(addDays(S.date, 1)); },
   goToday() { setDate(todayISO()); },
@@ -1627,6 +1642,7 @@ const ACT = {
     });
   },
   theme(el) { db.settings.theme = el.dataset.v; save(); applyTheme(); render({ keepScroll: true }); },
+  frame(el) { db.settings.frame = el.dataset.v; save(); applyFrame(); render({ keepScroll: true }); },
   textSize(el) { db.settings.textSize = el.dataset.v ? +el.dataset.v : ''; save(); applyTextSize(); render({ keepScroll: true }); },
   accent(el) { db.settings.accent = el.dataset.v; save(); applyTheme(); render({ keepScroll: true }); },
   setBg(el) { db.settings.bg = el.dataset.id; db.settings.rotateBg = false; save(); applyTheme(); render({ keepScroll: true }); },

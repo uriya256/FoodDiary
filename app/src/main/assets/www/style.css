@@ -5,6 +5,7 @@
    3. Base             7. Components          11. History · Stats · Chat · Settings
    4. Layout           8. Meals               12. Sheets and smaller features
                                               13. Backgrounds (photos and animated)
+                                              14. Frame around the screen
    Colors live only in the tokens; components use the variables.
    ===================================================================== */
 
@@ -602,7 +603,7 @@ i.gymdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; b
 mark { background: rgba(245, 158, 11, .35); color: inherit; border-radius: 4px; padding: 0 2px; }
 
 /* chat */
-.chat-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .chat-top h1 { display: inline-flex; align-items: center; gap: 8px; }
 .chat-top h1 svg { color: var(--accent-text); }
 .chat { display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
@@ -739,6 +740,8 @@ html.big .nut-top .ring { align-self: center; }
 html.big .wbottle span { white-space: normal; }
 html.big .seg { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
 html.big .quick, html.big .wquick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* a label with a stepper or a button next to it: when both do not fit on one line, the control goes under the label */
+html.big .row.between:has(> .stepper), html.big .row.between:has(> .btn) { flex-wrap: wrap; }
 /* more contrast, when the device asks for it */
 @media (prefers-contrast: more) {
   :root { --muted: #3F4B5C; --line: #94A3B8; --line-strong: #64748B; }
@@ -849,3 +852,75 @@ html.still #bgFx i, html.still .bgthumb .fx i { animation-play-state: paused !im
 .pg-side .pg-img { aspect-ratio: 3 / 4; }
 .pg-side figcaption { display: flex; flex-direction: column; text-align: center; font-size: 13px; line-height: 1.35; }
 .pg-side figcaption .s { color: var(--muted); font-size: 12px; }
+
+/* ---------- chat: the question on the way in ---------- */
+.chat-prev { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--surface-2); overflow-wrap: anywhere; }
+
+/* ---------- 14. Frame around the screen ----------
+   The app sits inside a rim, like food on a plate. #app is cut to the inside of the rim and #frame draws
+   the rim. Both keep clear of the phone's status bar and navigation area, where the corners of the display
+   are round. Sheets open over them. */
+#frame { display: none; }
+html.framed { --fr-out: 5px; --fr-w: 7px; --fr-r: 26px; --fr-pad: 12px; } /* from the edge of the screen to the rim; how wide the rim is; its corner; from the rim to the cards */
+html.framed #frame {
+  display: block; position: fixed; z-index: 2; pointer-events: none;
+  inset: calc(var(--sat) + var(--fr-out)) var(--fr-out) calc(var(--sab) + var(--fr-out));
+  border-radius: var(--fr-r);
+}
+html.framed #frame::before, html.framed #frame::after { content: ''; position: absolute; }
+html.framed #app {
+  position: fixed; height: auto;
+  inset: calc(var(--sat) + var(--fr-out) + var(--fr-w)) calc(var(--fr-out) + var(--fr-w)) calc(var(--sab) + var(--fr-out) + var(--fr-w));
+  border-radius: max(8px, calc(var(--fr-r) - var(--fr-w)));
+  overflow: hidden;
+}
+/* inside the rim there is no status bar or navigation area to keep clear of */
+html.framed #app > * { --sat: 0px; --sab: 0px; }
+html.framed #screen { padding-inline: max(var(--fr-pad), calc((100% - var(--content)) / 2)); }
+/* where room is short (a narrow phone, or large text) the frame and the margin inside it take exactly the
+   16px the margin alone took before, so nothing that fitted without a frame is pushed out by one */
+html.framed.big { --fr-out: 3px; --fr-pad: 6px; }
+@media (max-width: 359px) { html.framed { --fr-out: 3px; --fr-pad: 6px; } }
+/* on a photo, a soft shadow keeps the rim readable */
+html.framed.has-bg #frame { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .4)); }
+
+html[data-frame="line"] { --fr-w: 2px; --fr-r: 22px; }
+html[data-frame="line"] #frame { border: 2px solid var(--accent); }
+
+html[data-frame="double"] #frame { border: 3px solid var(--accent); }
+html[data-frame="double"] #frame::after { inset: 3px; border: 1px solid var(--a62); border-radius: calc(var(--fr-r) - 6px); }
+
+html[data-frame="gold"] #frame::before {
+  inset: 0; border-radius: inherit; padding: 4px;
+  background: linear-gradient(135deg, #8E6B1E 0%, #EBD182 18%, #B38A2B 38%, #F7E9B0 55%, #A67E25 74%, #E6C96F 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+html[data-frame="gold"] #frame::after { inset: 6px; border: 1px solid #C9A646; border-radius: calc(var(--fr-r) - 6px); }
+
+html[data-frame="corners"] { --fr-w: 6px; --fr-r: 12px; }
+html[data-frame="corners"] #frame, .fr-prev[data-f="corners"] i {
+  --c: linear-gradient(var(--accent), var(--accent)); --l: 34px; --t: 3px;
+  background:
+    var(--c) left top / var(--l) var(--t) no-repeat, var(--c) left top / var(--t) var(--l) no-repeat,
+    var(--c) right top / var(--l) var(--t) no-repeat, var(--c) right top / var(--t) var(--l) no-repeat,
+    var(--c) left bottom / var(--l) var(--t) no-repeat, var(--c) left bottom / var(--t) var(--l) no-repeat,
+    var(--c) right bottom / var(--l) var(--t) no-repeat, var(--c) right bottom / var(--t) var(--l) no-repeat;
+}
+
+/* the choice in the settings: a small picture of each frame */
+.frames { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+html.big .frames { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fr-opt { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-2); font-size: 12.5px; line-height: 1.2; text-align: center; }
+.fr-opt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.fr-prev { position: relative; width: 38px; height: 52px; border-radius: 9px; background: var(--surface-2); flex-shrink: 0; }
+.fr-opt[aria-pressed="true"] .fr-prev { background: var(--surface); }
+.fr-prev i { position: absolute; inset: 0; border-radius: inherit; }
+.fr-prev[data-f="none"] i { border: 1px dashed var(--line-strong); }
+.fr-prev[data-f="line"] i { border: 1.5px solid var(--accent); }
+.fr-prev[data-f="double"] i { border: 2px solid var(--accent); }
+.fr-prev[data-f="double"] i::after { content: ''; position: absolute; inset: 1.5px; border: 1px solid var(--a62); border-radius: 5px; }
+.fr-prev[data-f="gold"] i { padding: 2.5px; background: linear-gradient(135deg, #8E6B1E 0%, #EBD182 18%, #B38A2B 38%, #F7E9B0 55%, #A67E25 74%, #E6C96F 100%); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.fr-prev[data-f="corners"] { border-radius: 4px; }
+.fr-prev[data-f="corners"] i { --l: 11px; --t: 2px; }

@@ -1,0 +1,82 @@
+name: Move the signing key to a secret
+
+# A one-time move of the app's signing key from the GitHub Actions cache into the repository secret
+# KEYSTORE_B64. A cache is deleted after 7 days without use, and it is not a protected place in a public
+# repository. A secret stays until it is deleted, and is never handed to a workflow that runs for a fork.
+#
+# The key does not leave GitHub: this job reads it from the cache and stores it as a secret, encrypted for
+# this repository. Nothing of it is printed, and nobody can read a secret back, the owner included.
+#
+# Storing a secret needs more than a workflow's own token may do. So, once, the owner of the repository:
+#   1. creates a fine-grained token at github.com/settings/personal-access-tokens/new
+#      (Repository access: only this repository. Permissions: Secrets, read and write. Expiration: 7 days);
+#   2. saves it in this repository as a secret named SECRETS_TOKEN;
+#   3. runs this workflow from the Actions tab.
+# The run deletes the secret SECRETS_TOKEN when the key is stored, and then starts "Keep the signing key",
+# which checks in a run of its own that the new secret holds the key on record.
+# After that, builds take the key from the secret (see build.yml), and nothing reads the cache any more.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write   # to start the check ("Keep the signing key") when the key is stored
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - name: The token has to be saved first
+        env:
+          SECRETS_TOKEN: ${{ secrets.SECRETS_TOKEN }}
+        run: |
+          if [ -z "$SECRETS_TOKEN" ]; then
+            echo "::error::There is no secret named SECRETS_TOKEN in this repository yet. See the steps at the top of move-signing-key.yml."
+            exit 1
+          fi
+      - name: Read the signing key from the cache
+        uses: actions/cache/restore@v4
+        with:
+          path: signing
+          key: fooddiary-signing-key-v1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check that the key in the cache is the one on record
+        run: |
+          if [ ! -f signing/fooddiary.keystore ]; then
+            echo "::error::The app's signing key is not in the GitHub cache. Nothing was changed."
+            exit 1
+          fi
+          want=$(tr -d ' :\r\n' < .github/signing-cert-sha256.txt | tr 'A-F' 'a-f')
+          have=$(keytool -exportcert -keystore signing/fooddiary.keystore -storepass fooddiary -alias fooddiary | sha256sum | cut -d' ' -f1)
+          echo "Key in the cache (SHA-256 of the certificate): $have"
+          if [ -z "$want" ] || [ "$want" != "$have" ]; then
+            echo "::error::The key in the cache is not the one on record ($want). Nothing was changed."
+            exit 1
+          fi
+      - name: Store the key as the secret KEYSTORE_B64
+        env:
+          GH_TOKEN: ${{ secrets.SECRETS_TOKEN }}
+        run: |
+          set -e
+          base64 -w0 signing/fooddiary.keystore > key.b64
+          # what was written reads back as the same file, bit for bit
+          base64 -d key.b64 | cmp -s - signing/fooddiary.keystore
+          gh secret set KEYSTORE_B64 --repo "$GITHUB_REPOSITORY" < key.b64
+          rm -f key.b64
+          echo "The key is stored as the secret KEYSTORE_B64."
+      - name: Delete the token's secret
+        env:
+          GH_TOKEN: ${{ secrets.SECRETS_TOKEN }}
+        run: |
+          gh secret delete SECRETS_TOKEN --repo "$GITHUB_REPOSITORY" || echo "::warning::The secret SECRETS_TOKEN could not be deleted here. Delete it by hand in the repository's settings."
+      - name: Start the check of the new secret
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run keep-signing-key.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" || echo "::warning::The check could not be started from here. Run \"Keep the signing key\" from the Actions tab."

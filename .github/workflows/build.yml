@@ -10,6 +10,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # a step's "if" cannot read a secret, so the job notes here whether the key is kept as a secret
+      HAS_KEY_SECRET: ${{ secrets.KEYSTORE_B64 != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Unzip source (if uploaded as ZIP)
@@ -26,9 +29,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      # The key lives in a GitHub Actions cache. GitHub deletes a cache that nobody read for 7 days,
-      # so keep-signing-key.yml reads it once a day.
+      # Where the key is kept: in the secret KEYSTORE_B64, once move-signing-key.yml has put it there.
+      # Until then it lives in a GitHub Actions cache, which GitHub deletes when nobody read it for 7 days,
+      # so keep-signing-key.yml reads it once a day. With the secret in place the cache is not read or
+      # written any more, and GitHub removes the copy in it by itself.
       - name: Restore the app's signing key
+        if: env.HAS_KEY_SECRET != 'true'
         uses: actions/cache@v4
         with:
           path: signing
@@ -45,6 +51,7 @@ jobs:
           mkdir -p signing
           want=$(tr -d ' :\r\n' < .github/signing-cert-sha256.txt 2>/dev/null | tr 'A-F' 'a-f' || true)
           if [ -n "$KEYSTORE_B64" ]; then
+            echo "The signing key comes from the secret KEYSTORE_B64."
             echo "$KEYSTORE_B64" | base64 -d > signing/fooddiary.keystore
           elif [ ! -f signing/fooddiary.keystore ]; then
             if [ -n "$want" ]; then

@@ -869,6 +869,36 @@ function aiRun() {
   start();
 }
 
+/* ---------- entering the chat: go on with the open conversation, or start a new one ---------- */
+function chatWhen(t) {
+  const d = t ? new Date(t) : null;
+  if (!d || isNaN(d)) return '';
+  const iso = isoOf(d);
+  return iso === todayISO() ? tr(`היום ב-${pad(d.getHours())}:${pad(d.getMinutes())}`, `today at ${pad(d.getHours())}:${pad(d.getMinutes())}`) : agoText(iso);
+}
+function chatEnterHtml() {
+  const c = curChat();
+  const last = c.messages[c.messages.length - 1];
+  const when = chatWhen(last && last.t);
+  return sheetHead(tr('להמשיך את השיחה?', 'Continue the chat?')) + `<div class="body">
+    <div class="chat-prev"><b>${esc(chatTitle(c))}</b>${when ? `<span class="small muted">${tr(`ההודעה האחרונה: ${when}`, `Last message: ${when}`)}</span>` : ''}</div>
+    <div class="row wrap" style="gap:8px">
+      <button class="btn primary big grow" data-act="aiEnterGoOn">${icon('chat', 20)}${tr('המשך השיחה', 'Continue the chat')}</button>
+      <button class="btn big grow" data-act="aiEnterNew">${icon('newpage', 20)}${tr('שיחה חדשה', 'New chat')}</button>
+    </div>
+    <p class="small muted" style="margin:0">${tr('שיחה חדשה מתחילה מאפס, והשיחה הזו נשארת בכפתור השיחות. את השאלה הזו אפשר לכבות בהגדרות.', 'A new chat starts fresh, and this one stays under the chats button. You can turn this question off in the settings.')}</p>
+  </div>`;
+}
+/** Called when the user moves to the chat tab from another tab. Asks only when there is a conversation to go on with. */
+function aiEnterAsk() {
+  const s = aiSet();
+  if (!s.key || s.askEnter === false || AI.busy || sheetStack.length) return false;
+  aiDb();
+  if (!curChat().messages.length) return false;
+  openSheet('chatenter', chatEnterHtml(), { title: tr('להמשיך את השיחה?', 'Continue the chat?'), onClose: () => { if (S.tab === 'chat') chatScrollBottom(true); } });
+  return true;
+}
+
 /* ---------- conversations sheet ---------- */
 function chatsHtml() {
   const ai = aiDb();
@@ -910,6 +940,7 @@ function aiSettingsHtml() {
         <span class="small muted">${cm.fast ? tr('עונה הכי מהר. אם Google עמוס, הוא עובר לבד למודל השני.', 'Answers fastest. If Google is busy it moves to the other model by itself.') : tr('חושב יותר לפני שהוא עונה, ולכן איטי יותר.', 'Thinks more before it answers, so it is slower.')}</span></div>` : ''}
       <div class="row between"><span>${tr('לרשום ולתקן ביומן מה שאני מספר בצ׳אט', 'Log and correct the diary from what I tell the chat')}</span>${sw('aiAllowLog', s.allowLog, tr('רישום מהצ׳אט', 'Logging from chat'))}</div>
       <div class="row between"><span>${tr('לזכור אוטומטית מהשיחות', 'Remember automatically from chats')}</span>${sw('aiAutoMem', s.autoMemory, tr('זיכרון אוטומטי', 'Automatic memory'))}</div>
+      <div class="row between"><span>${tr('לשאול בכניסה לצ׳אט אם להמשיך או להתחיל שיחה חדשה', 'Ask when I open the chat: continue or start a new chat')}</span>${sw('aiAskEnter', s.askEnter !== false, tr('שאלה בכניסה לצ׳אט', 'Question when opening the chat'))}</div>
       <button class="btn" data-act="aiMemory">${icon('brain', 18)}${tr(`מה העוזר זוכר (${aiDb().memory.length})`, `What the assistant remembers (${aiDb().memory.length})`)}</button>`
     : `<div class="small muted">${tr('לא מחובר. בלשונית הצ׳אט יש הוראות חיבור חינמי.', 'Not connected. The Chat tab explains the free setup.')}</div><button class="btn soft" data-act="tab" data-id="chat">${icon('sparkle', 18)}${tr('לחיבור', 'Set up')}</button>`}
   </section>`;
@@ -1000,6 +1031,9 @@ const AI_ACT = {
   aiAutoMem() { const s = aiSet(); s.autoMemory = !s.autoMemory; save(); if (sheetStack.find(x => x.id === 'memory')) replaceSheetBody('memory', memoryHtml()); else render({ keepScroll: true }); },
   aiAllowLog() { const s = aiSet(); s.allowLog = !s.allowLog; save(); render({ keepScroll: true }); },
   aiSpeed(el) { aiSet().speed = el.dataset.v === 'smart' ? 'smart' : 'fast'; save(); render({ keepScroll: true }); },
+  aiEnterGoOn() { closeSheet(); },
+  aiEnterNew() { closeSheet(); AI_ACT.aiNew(); },
+  aiAskEnter() { const s = aiSet(); s.askEnter = s.askEnter === false; save(); render({ keepScroll: true }); },
 };
 const AI_ON = {
   chatText(el) {
