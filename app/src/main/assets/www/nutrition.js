@@ -115,8 +115,24 @@ function resolveFood(text) {
 function nutInvalidate() { RESOLVE.clear(); }
 function itemN(it) { return NU.itemNut(it, resolveFood, db.nut || {}); }
 function mealN(items) { return NU.sumNut((items || []).map(itemN)); }
-function dayN(d) { return d ? NU.sumNut(MEALS.map(m => mealN(d.meals[m]))) : NU.sumNut([]); }
+/** What is written in the meals of a day, counted food by food. */
+function loggedN(d) { return d ? NU.sumNut(MEALS.map(m => mealN(d.meals[m]))) : NU.sumNut([]); }
+/**
+ * The numbers of a day. On a special day with the user's own estimate (special.js):
+ *   est 'day'  - the whole day is the estimate: only calories, no macros; what the meals hold is in .logged
+ *   est 'time' - the estimate (.extra) is added to what the meals hold; the macros are those of the meals alone
+ */
+function dayN(d) {
+  const t = loggedN(d);
+  const sp = d ? daySpecial(d) : null;
+  if (!spCounts(sp)) return t;
+  if (sp.mode === 'day') { const e = NU.sumNut([]); e.k = sp.kcal; e.est = 'day'; e.sp = sp; e.logged = t.k; return e; }
+  t.k += sp.kcal; t.est = 'time'; t.sp = sp; t.extra = sp.kcal;
+  return t;
+}
 function hasFood(d) { return d && MEALS.some(m => d.meals[m] && d.meals[m].length); }
+/** The day has calories to show: food in the meals, or an estimate for a special day. */
+function hasNut(d) { return hasFood(d) || (!!d && spCounts(daySpecial(d))); }
 function kc(n) { return fmtNum(n); }
 function gr(n) { return n >= 10 ? Math.round(n) : Math.round(n * 10) / 10; }
 
@@ -184,24 +200,26 @@ function weekStart(iso) { const d = parseISO(iso); return addDays(iso, -d.getDay
 function weekKcal(iso) {
   const s = weekStart(iso);
   let k = 0;
-  for (let i = 0; i < 7; i++) { const d = db.days[addDays(s, i)]; if (hasFood(d)) k += dayN(d).k; }
+  for (let i = 0; i < 7; i++) { const d = db.days[addDays(s, i)]; if (hasNut(d)) k += dayN(d).k; }
   return k;
 }
 
 /* ---------- today ---------- */
 function nutDayCardHtml(iso) {
   const day = getDay(iso, false);
-  if (!hasFood(day)) return '';
+  if (!hasNut(day)) return '';
   const t = dayN(day);
   const n = nutSet();
   const pct = NU.macroPct(t);
   const goal = n.goal;
   const wg = weekGoal();
   const wk = wg ? weekKcal(iso) : 0;
+  // a whole day by the user's own estimate: the number, and why there are no macros next to it
+  const whole = t.est === 'day';
   let h = `<section class="card nutcard" aria-label="${tr('קלוריות ואבות מזון', 'Calories and macros')}">
-    <button class="nut-top" data-act="openNutDay">
+    <button class="nut-top" data-act="${whole ? 'openSpecial' : 'openNutDay'}">
       <span class="ring">${goal ? ringSvg(t.k / goal, 112) : ringSvg(0, 112)}<span class="rc"><b>${kc(t.k)}</b><span>${goal ? tr(`מתוך ${kc(goal)}`, `of ${kc(goal)}`) : tr('קק״ל', 'kcal')}</span></span></span>
-      <span class="nut-macros">${['p', 'c', 'f'].map(k => macroRowHtml(k, t[k], goal)).join('')}
+      <span class="nut-macros">${whole ? `<span class="sp-est"><b>${tr('לפי ההערכה שלך', 'By your estimate')}</b><span class="small muted">${tr('ביום מיוחד נספר רק המספר שכתבת, בלי חלוקה לחלבון, פחמימות ושומן.', 'A special day counts only the number you wrote, with no split into protein, carbs and fat.')}</span></span>` : ['p', 'c', 'f'].map(k => macroRowHtml(k, t[k], goal)).join('')}
         ${goal ? `<span class="kleft ${t.k > goal * 1.05 ? 'warn-t' : 'muted'}">${t.k <= goal ? tr(`נשארו ${kc(goal - t.k)} קק״ל`, `${kc(goal - t.k)} kcal left`) : tr(`${kc(t.k - goal)} קק״ל מעל היעד`, `${kc(t.k - goal)} kcal over goal`)}</span>` : `<span class="kleft muted">${tr('קק״ל משוער היום', 'estimated kcal today')}</span>`}
       </span>
     </button>`;
@@ -212,6 +230,8 @@ function nutDayCardHtml(iso) {
     ${db_.hint}${targetLineHtml()}`;
   }
   const notes = [];
+  if (t.est === 'time') notes.push(`<span>${tr(`כולל ${kc(t.extra)} קק״ל לפי ההערכה שלך (${esc(spName(t.sp))}); אבות המזון הם של הארוחות בלבד`, `Includes ${kc(t.extra)} kcal by your estimate (${esc(spName(t.sp))}); the macros are those of the meals alone`)}</span>`);
+  if (whole && t.logged >= 1) notes.push(`<span>${tr(`מה שרשום בארוחות (כ-${kc(t.logged)} קק״ל) לא נספר ביום הזה`, `What is written in the meals (about ${kc(t.logged)} kcal) is not counted on this day`)}</span>`);
   if (wg) notes.push(`<span class="${wk > wg * 1.05 ? 'warn-t' : ''}">${tr(`השבוע: ${kc(wk)} מתוך ${kc(wg)} קק״ל`, `This week: ${kc(wk)} of ${kc(wg)} kcal`)}</span>`);
   if (t.guess || t.unknown) notes.push(`<button class="linkbtn" data-act="openNutDay">${t.unknown ? tr(`${t.unknown} בלי ערכים`, `${t.unknown} without values`) : tr(`${t.guess} לפי הערכה גסה`, `${t.guess} roughly guessed`)}</button>`);
   if (!goal) notes.push(`<button class="linkbtn" data-act="nutGoalSheet">${tr('הגדרת יעד קלורי', 'Set a calorie goal')}</button>`);
@@ -263,6 +283,11 @@ function nutDayHtml() {
   const day = getDay(S.date, false);
   let h = sheetHead(tr('פירוט תזונתי', 'Nutrition breakdown') + ` · ${shortDate(S.date)}`) + `<div class="body">
     <p class="small muted" style="margin:0">${tr('הערכה לפי ערכים ממוצעים של מאכלים נפוצים. מאכל בלי כמות נספר כאחד (פרוסת לחם, משולש פיצה), ובלשון רבים ("שקדים") כמנה רגילה. מאכל שכתבת עם "קטן" נספר כ-70% מהמשקל הרגיל, ועם "גדול" כ-140%. לחיצה על מאכל מאפשרת לתקן את הערכים שלו, והתיקון חל על כל הימים.', 'Estimates from average values of common foods. A food without an amount counts as one (a slice of bread, a slice of pizza), and a plural ("almonds") as a usual portion. A food written as "small" counts as about 70% of the usual weight, and "large" as about 140%. Tap a food to correct its values; the change applies to every day.')}</p>`;
+  const spd = hasNut(day) ? dayN(day) : null;
+  if (spd && spd.est) {
+    h += `<div class="list"><button class="li" data-act="openSpecial"><span class="grow"><span class="t">${icon('star', 15)} ${esc(spName(spd.sp))}</span><br><span class="s">${tr('ההערכה שלך', 'Your estimate')} · ${spWhen(spd.sp)}</span></span><b class="kcal">${kc(spd.sp.kcal)}</b></button></div>
+      <div class="small muted">${spd.est === 'day' ? tr('ההערכה היא לכל היום, ולכן המאכלים שלמטה לא נספרים ביום הזה.', 'The estimate is for the whole day, so the foods below are not counted on this day.') : tr('ההערכה מתווספת למאכלים שלמטה.', 'The estimate is added to the foods below.')}</div>`;
+  }
   if (isMoh() && hasFood(day)) {
     const t0 = dayN(day);
     const go = dayInProgress(S.date);
@@ -384,30 +409,37 @@ function nutGoalSheet() {
 /* ---------- stats ---------- */
 function nutStatsHtml(dates) {
   if (!nutOn()) return '';
-  const fd = dates.filter(iso => hasFood(db.days[iso]));
+  const fd = dates.filter(iso => hasNut(db.days[iso]));
   if (!fd.length) return '';
   const n = nutSet();
   const tot = NU.sumNut(fd.map(iso => dayN(db.days[iso])));
-  const avg = { k: tot.k / fd.length, p: tot.p / fd.length, c: tot.c / fd.length, f: tot.f / fd.length };
-  let inGoal = 0, balanced = 0, judged = 0;
+  // calories: every day with a number. Macros: only days whose foods were written, so a special day that is one
+  // estimate for the whole day does not pull the protein average down.
+  const md = fd.filter(iso => hasFood(db.days[iso]) && dayN(db.days[iso]).est !== 'day');
+  const mt = NU.sumNut(md.map(iso => dayN(db.days[iso])));
+  const mN = md.length || 1;
+  const avg = { k: tot.k / fd.length, p: mt.p / mN, c: mt.c / mN, f: mt.f / mN };
+  let inGoal = 0, balanced = 0, judged = 0, nSp = 0;
   const byFood = {};
   for (const iso of fd) {
     const d = db.days[iso];
     const t = dayN(d);
     if (n.goal && t.k <= n.goal * 1.05) inGoal++;
-    if (!dayInProgress(iso)) {
+    const pc = NU.macroPct(t);
+    if (!dayInProgress(iso) && pc && t.est !== 'day') {
       judged++;
-      const b = bal(NU.macroPct(t));
+      const b = bal(pc);
       if (b && b.level === 'ok') balanced++;
     }
-    for (const m of MEALS) for (const it of d.meals[m]) { const x = itemN(it); byFood[it.name] = (byFood[it.name] || 0) + x.k; }
+    if (t.est) { nSp++; const lab = '★ ' + spName(t.sp); byFood[lab] = (byFood[lab] || 0) + t.sp.kcal; }
+    if (t.est !== 'day') for (const m of MEALS) for (const it of d.meals[m]) { const x = itemN(it); byFood[it.name] = (byFood[it.name] || 0) + x.k; }
   }
   const topF = Object.keys(byFood).filter(k => byFood[k] > 0).sort((a, b) => byFood[b] - byFood[a]).slice(0, 6);
   const maxF = topF.length ? byFood[topF[0]] : 1;
   let h = `<section class="card"><h3 class="row">${icon('flame', 18)}${tr('קלוריות ואבות מזון', 'Calories and macros')}</h3>
     <div class="tiles" style="margin-bottom:8px">
       <div class="tile"><div class="big">${kc(avg.k)}</div><div class="lbl">${tr('קק״ל ביום בממוצע', 'kcal a day (avg)')}</div></div>
-      <div class="tile"><div class="big" style="color:${MACRO.p.color}">${gr(avg.p)}<span class="small muted"> ${tr('ג׳', 'g')}</span></div><div class="lbl">${tr('חלבון ביום בממוצע', 'protein a day (avg)')}</div></div>
+      <div class="tile"><div class="big" style="color:${MACRO.p.color}">${md.length ? gr(avg.p) : '–'}<span class="small muted"> ${tr('ג׳', 'g')}</span></div><div class="lbl">${tr('חלבון ביום בממוצע', 'protein a day (avg)')}</div></div>
       ${n.goal ? `<div class="tile"><div class="big">${inGoal}<span class="small muted"> / ${fd.length}</span></div><div class="lbl">${tr(`ימים ביעד (${kc(n.goal)})`, `days on goal (${kc(n.goal)})`)}</div></div>` : ''}
       <div class="tile"><div class="big" style="color:var(--ok-text)">${judged ? balanced : '–'}<span class="small muted"> / ${judged}</span></div><div class="lbl">${tr('ימים מאוזנים', 'balanced days')}</div></div>
     </div>
@@ -427,7 +459,8 @@ function nutStatsHtml(dates) {
     }).join('')}</div>`;
   }
   if (topF.length) h += `<div class="section-t" style="margin:14px 0 8px">${tr('מה הביא הכי הרבה קלוריות', 'Where most calories came from')}</div><div class="stack">${topF.map(f => `<div class="barrow"><div class="row between"><span>${esc(f)}</span><span class="muted small">${kc(byFood[f])} ${tr('קק״ל', 'kcal')}</span></div><div class="bar"><i style="width:${Math.round(byFood[f] / maxF * 100)}%"></i></div></div>`).join('')}</div>`;
-  return h + `<p class="small muted" style="margin:10px 0 0">${tr('הערכה לפי ערכים ממוצעים.', 'Estimates from average values.')}</p></section>`;
+  const spNote = nSp ? ' ' + tr(`כולל ${nSp} ${nSp === 1 ? 'יום מיוחד' : 'ימים מיוחדים'} לפי ההערכה שלך. אבות המזון מחושבים רק מימים שהמאכלים שלהם נרשמו.`, `Includes ${nSp} special ${nSp === 1 ? 'day' : 'days'} by your own estimate. The macros come only from days whose foods were written.`) : '';
+  return h + `<p class="small muted" style="margin:10px 0 0">${tr('הערכה לפי ערכים ממוצעים.', 'Estimates from average values.')}${spNote}</p></section>`;
 }
 /** The macro target in words, for the AI. */
 function nutTargetAi() {
@@ -438,8 +471,13 @@ function nutTargetAi() {
 }
 /** One line for the AI and for history. */
 function nutLine(d) {
-  if (!hasFood(d)) return '';
+  if (!hasNut(d)) return '';
   const t = dayN(d), p = NU.macroPct(t);
+  if (t.est === 'day') return tr(`≈ ${kc(t.k)} קק״ל לפי הערכת המשתמש ליום מיוחד (${spName(t.sp)}), בלי פירוט אבות מזון` + (t.logged >= 1 ? `; המאכלים שנרשמו (כ-${kc(t.logged)} קק״ל) לא נספרים ביום הזה` : ''), `≈ ${kc(t.k)} kcal by the user's own estimate for a special day (${spName(t.sp)}), with no macro split` + (t.logged >= 1 ? `; the foods logged (about ${kc(t.logged)} kcal) are not counted on this day` : ''));
+  const more = t.est === 'time' ? tr(`; כולל ${kc(t.extra)} קק״ל לפי הערכת המשתמש לאירוע (${spName(t.sp)}, ${spWhen(t.sp)}), אבות המזון הם של המאכלים שנרשמו בלבד`, `; includes ${kc(t.extra)} kcal by the user's own estimate for an event (${spName(t.sp)}, ${spWhen(t.sp)}), the macros are those of the logged foods alone`) : '';
+  return more ? nutLineBase(t, p) + more : nutLineBase(t, p);
+}
+function nutLineBase(t, p) {
   return tr(`≈ ${kc(t.k)} קק״ל, חלבון ${gr(t.p)} ג׳, פחמימות ${gr(t.c)} ג׳, שומן ${gr(t.f)} ג׳`, `≈ ${kc(t.k)} kcal, protein ${gr(t.p)} g, carbs ${gr(t.c)} g, fat ${gr(t.f)} g`) + (p ? ` (${p.c}/${p.p}/${p.f}%)` : '');
 }
 

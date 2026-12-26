@@ -56,6 +56,7 @@
   --gym: #F97316;      --gym-text: #B23A0A;    --gym-bg: rgba(249, 115, 22, .12);
   --weight: #6366F1;   --weight-text: #4338CA; --weight-bg: rgba(99, 102, 241, .12);
   --health: #DB2777;   --health-text: #BE185D; --health-bg: rgba(219, 39, 119, .10);
+  --special: #D97706;  --special-text: #92400E; --special-bg: rgba(217, 119, 6, .12);
   --ok: #059669;   --ok-text: #047857;   --ok-bg: rgba(5, 150, 105, .11);
   --warn: #D97706; --warn-text: #9A4706; --warn-bg: rgba(245, 158, 11, .15);
   --bad: #DC2626;  --bad-text: #B91C1C;  --bad-bg: rgba(220, 38, 38, .10);
@@ -96,6 +97,7 @@ html.dark {
   --gym: #FB923C;      --gym-text: #FDBA74;    --gym-bg: rgba(251, 146, 60, .14);
   --weight: #818CF8;   --weight-text: #A5B4FC; --weight-bg: rgba(129, 140, 248, .15);
   --health: #F472B6;   --health-text: #F9A8D4; --health-bg: rgba(244, 114, 182, .14);
+  --special: #FBBF24;  --special-text: #FCD34D; --special-bg: rgba(251, 191, 36, .14);
   --ok: #34D399;   --ok-text: #6EE7B7;   --ok-bg: rgba(52, 211, 153, .13);
   --warn: #FBBF24; --warn-text: #FCD34D; --warn-bg: rgba(251, 191, 36, .13);
   --bad: #F87171;  --bad-text: #FCA5A5;  --bad-bg: rgba(248, 113, 113, .13);
@@ -924,3 +926,27 @@ html.big .frames { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .fr-prev[data-f="gold"] i { padding: 2.5px; background: linear-gradient(135deg, #8E6B1E 0%, #EBD182 18%, #B38A2B 38%, #F7E9B0 55%, #A67E25 74%, #E6C96F 100%); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
 .fr-prev[data-f="corners"] { border-radius: 4px; }
 .fr-prev[data-f="corners"] i { --l: 11px; --t: 2px; }
+
+/* ---------- special day (an event with the user's own calorie estimate) ---------- */
+/* the way in, among the badges under the date: it looks like its neighbors and takes a tap 44px high */
+button.badge.sp-add { position: relative; }
+button.badge.sp-add::after { content: ''; position: absolute; inset: -7px -2px; }
+button.badge.sp-add svg { color: var(--special); }
+.spcard { display: flex; align-items: center; gap: 12px; width: 100%; text-align: start; color: inherit; font: inherit; border: 1px solid var(--line); }
+.sp-ic { width: 44px; height: 44px; border-radius: 14px; flex: none; display: flex; align-items: center; justify-content: center; background: var(--special-bg); color: var(--special-text); }
+.sp-ic svg { color: currentColor; }
+.sp-tx { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.sp-tx b { font-size: 17px; overflow-wrap: anywhere; }
+.sp-k { font-weight: 600; font-size: 14.5px; }
+.sp-edit { flex: none; color: var(--muted); display: flex; }
+@media (hover: hover) { .spcard:hover { border-color: var(--line-strong); } }
+.sp-est { display: flex; flex-direction: column; gap: 4px; text-align: start; }
+.sp-est b { font-size: 16px; }
+/* in the editor */
+.sp-ideas, .sp-quick { margin-top: -6px; }
+.sp-ideas .chip, .sp-quick .chip { min-height: 44px; padding-inline: 14px; }
+.sp-times input[type="time"] { min-height: 48px; width: 100%; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--input); color: var(--text); padding: 0 10px; font: inherit; }
+/* in the calendar: a small diamond in the corner of the day */
+.cal button.sp::before, i.spdot { content: ''; width: 6px; height: 6px; background: var(--special); transform: rotate(45deg); border-radius: 1px; }
+.cal button.sp::before { position: absolute; top: 5px; inset-inline-end: 5px; }
+i.spdot { display: inline-block; }

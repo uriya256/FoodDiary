@@ -187,6 +187,7 @@ function hydrateDb(d) {
     }
     if (day.drinks != null && !Array.isArray(day.drinks)) day.drinks = [];
     if (!obj(day.mealNotes)) day.mealNotes = {};
+    if (day.special != null) { const sp = spClean(day.special); if (sp) day.special = sp; else delete day.special; }
   }
   out.templates = Array.isArray(out.templates) ? out.templates.filter(t => obj(t) && typeof t.name === 'string' && MEALS.includes(t.meal) && Array.isArray(t.items)).map(t => Object.assign(t, { id: t.id || uid(), items: t.items.filter(it => obj(it) && typeof it.name === 'string') })) : [];
   out.settings = Object.assign({}, defaults, ds);
@@ -275,7 +276,9 @@ function reportToday() {
   try {
     const t = todayISO();
     const d = db.days[t];
-    const n = d ? MEALS.filter(m => (d.meals[m] || []).length).length : 0;
+    const sp = d ? daySpecial(d) : null;
+    // a special day that is one estimate for the whole day has no meals left to write, so the reminder stays quiet
+    const n = spCounts(sp) && sp.mode === 'day' ? MEALS.length : d ? MEALS.filter(m => (d.meals[m] || []).length).length : 0;
     A && A.setDayStatus && A.setDayStatus(t, n);
   } catch (e) { }
   syncWaterNative();
@@ -293,9 +296,9 @@ function getDay(iso, create) {
   }
   return d;
 }
-function dayHasData(d) { return d && (MEALS.some(m => d.meals[m] && d.meals[m].length) || (d.drinks && d.drinks.length) || d.note || !!dayGym(d)); }
+function dayHasData(d) { return d && (MEALS.some(m => d.meals[m] && d.meals[m].length) || (d.drinks && d.drinks.length) || d.note || !!dayGym(d) || !!daySpecial(d)); }
 /** A day as text, in the same format the user writes (water as litres). */
-function dayText(iso, d) { d = d || db.days[iso] || { meals: { breakfast: [], lunch: [], dinner: [], snack: [] }, mealNotes: {}, drinks: [], note: '' }; return P.dayToText(iso, Object.assign({}, d, { waterMl: drinksMl(d), gymText: gymText(d), gymTitle: gymTitleOf(d), weightKg: weightOn(iso) })); }
+function dayText(iso, d) { d = d || db.days[iso] || { meals: { breakfast: [], lunch: [], dinner: [], snack: [] }, mealNotes: {}, drinks: [], note: '' }; return P.dayToText(iso, Object.assign({}, d, { waterMl: drinksMl(d), gymText: gymText(d), gymTitle: gymTitleOf(d), weightKg: weightOn(iso), specialText: specialToText(daySpecial(d)) })); }
 function mealsCount(d) { return d ? MEALS.filter(m => d.meals[m] && d.meals[m].length).length : 0; }
 function cleanupDay(iso) { const d = db.days[iso]; if (d && !dayHasData(d) && !Object.values(d.mealNotes || {}).some(Boolean)) delete db.days[iso]; }
 
@@ -603,6 +606,7 @@ function viewToday() {
       ${st ? `<span class="badge hot">${icon('flame', 17)}${tr(`רצף ${st} ${st === 1 ? 'יום' : 'ימים'}`, `${st}-day streak`)}</span>` : ''}
       ${!isToday ? `<button class="badge" data-act="goToday">${icon('cal', 16)}${tr('חזרה להיום', 'Back to today')}</button>` : ''}
       <span class="badge">${icon('check', 16)}${tr(`${mealsCount(day)} מתוך 4 ארוחות`, `${mealsCount(day)} of 4 meals`)}</span>
+      ${specialBadgeHtml(iso)}
     </div>
   </section>
   <div class="quick">
@@ -611,7 +615,8 @@ function viewToday() {
     <button class="btn" data-act="shareDay"><span class="qi">${icon('share', 20)}</span>${tr('שתף את היום', 'Share day')}</button>
   </div>`;
   h += `<div class="daygrid">`;
-  if (!hasFood(day)) h += emptyDayHtml(iso, isToday);
+  h += specialCardHtml(iso);
+  if (!hasFood(day) && !daySpecial(day)) h += emptyDayHtml(iso, isToday);
   if (nutOn()) h += nutDayCardHtml(iso);
 
   for (const m of MEALS) {
@@ -666,13 +671,16 @@ function viewHistory() {
   const daysIn = new Date(yy, mm, 0).getDate();
   const t = todayISO();
   let cal = (LANG === 'en' ? ['S', 'M', 'T', 'W', 'T', 'F', 'S'] : ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש']).map(d => `<div class="h">${d}</div>`).join('');
+  let anySp = false;
   for (let i = 0; i < first.getDay(); i++) cal += '<div></div>';
   for (let d = 1; d <= daysIn; d++) {
     const iso = `${yy}-${pad(mm)}-${pad(d)}`;
     const n = mealsCount(db.days[iso]);
     const gy = !!dayGym(db.days[iso]);
-    const cls = [n ? 'l' + n : '', iso === t ? 'today' : '', iso > t ? 'future' : '', gy ? 'gym' : ''].join(' ');
-    cal += `<button class="${cls}" data-act="openDay" data-date="${iso}" aria-label="${tr(`${d} ב${monthName(mm - 1)}`, `${monthName(mm - 1)} ${d}`)}${n ? `, ${n} ${tr('ארוחות', 'meals')}` : ''}${gy ? `, ${tr('אימון', 'workout')}` : ''}">${d}</button>`;
+    const sp = daySpecial(db.days[iso]);
+    if (sp) anySp = true;
+    const cls = [n ? 'l' + n : '', iso === t ? 'today' : '', iso > t ? 'future' : '', gy ? 'gym' : '', sp ? 'sp' : ''].join(' ');
+    cal += `<button class="${cls}" data-act="openDay" data-date="${iso}" aria-label="${tr(`${d} ב${monthName(mm - 1)}`, `${monthName(mm - 1)} ${d}`)}${n ? `, ${n} ${tr('ארוחות', 'meals')}` : ''}${gy ? `, ${tr('אימון', 'workout')}` : ''}${sp ? `, ${esc(tr(`יום מיוחד: ${spName(sp)}`, `special day: ${spName(sp)}`))}` : ''}">${d}</button>`;
   }
   const logged = Object.keys(db.days).filter(k => dayHasData(db.days[k])).sort().reverse();
   let list = logged;
@@ -693,7 +701,7 @@ function viewHistory() {
       <button class="iconbtn plain" data-act="histMonth" data-d="1" aria-label="${tr('החודש הבא', 'Next month')}">${icon(chevNext())}</button>
     </div>
     <div class="cal">${cal}</div>
-    <div class="row small muted" style="margin-top:10px;justify-content:center;gap:12px"><span>${tr('כהה יותר = יותר ארוחות רשומות', 'Darker = more meals logged')}</span>${gymDates().length ? `<span class="row" style="gap:4px"><i class="gymdot"></i>${tr('אימון', 'Workout')}</span>` : ''}</div>
+    <div class="row small muted" style="margin-top:10px;justify-content:center;gap:12px"><span>${tr('כהה יותר = יותר ארוחות רשומות', 'Darker = more meals logged')}</span>${gymDates().length ? `<span class="row" style="gap:4px"><i class="gymdot"></i>${tr('אימון', 'Workout')}</span>` : ''}${anySp ? `<span class="row" style="gap:4px"><i class="spdot"></i>${tr('יום מיוחד', 'Special day')}</span>` : ''}</div>
   </section>
   <div class="searchbox" style="margin-bottom:12px">${icon('search', 18)}<input class="search" type="search" data-on="histSearch" value="${esc(q)}" placeholder="${tr('חיפוש מאכל, למשל פיצה', 'Search a food, e.g. pizza')}" aria-label="${tr('חיפוש בהיסטוריה', 'Search history')}"></div>`;
   if (q) h += `<p class="small muted" style="margin:0 4px 10px">${total ? tr(`נמצא ב-${total} ימים`, `Found on ${total} ${total === 1 ? 'day' : 'days'}`) : tr('לא נמצאו ימים', 'No days found')}</p>`;
@@ -703,12 +711,14 @@ function viewHistory() {
   for (const iso of list) {
     const d = db.days[iso];
     const lines = MEALS.filter(m => d.meals[m].length).map(m => `<span><b>${MEAL[m].label}:</b> ${hl(d.meals[m].map(it => P.formatItem(it, { short: true })).join(', '))}</span>`);
+    const dsp = daySpecial(d);
+    if (dsp) lines.unshift(`<span><b>${tr('יום מיוחד', 'Special day')}:</b> ${hl(specialToText(dsp))}</span>`);
     const wml = dayWaterMl(d);
     if (wml) lines.push(`<span><b>${tr('מים', 'Water')}:</b> ${fmtAmount(wml)}${wml >= W().goalMl ? ' ✓' : ''}</span>`);
     if (dayGym(d)) lines.push(`<span><b>${tr('אימון', 'Workout')}:</b> ${hl(gymHistoryLine(d))}</span>`);
     const wk = weightOn(iso);
     if (wk) lines.push(`<span><b>${tr('משקל', 'Weight')}:</b> ${fmtKg(wk)} ${tr('ק״ג', 'kg')}</span>`);
-    if (nutOn() && hasFood(d)) { const t = dayN(d), pc = Nutri.macroPct(t); lines.push(`<span class="muted"><b>${tr('תזונה', 'Nutrition')}:</b> ≈ ${kc(t.k)} ${tr('קק״ל', 'kcal')}${pc ? ` · ${pc.c}/${pc.p}/${pc.f}%` : ''}</span>`); }
+    if (nutOn() && hasNut(d)) { const t = dayN(d), pc = Nutri.macroPct(t); lines.push(`<span class="muted"><b>${tr('תזונה', 'Nutrition')}:</b> ≈ ${kc(t.k)} ${tr('קק״ל', 'kcal')}${t.est === 'day' ? tr(' (לפי ההערכה שלך)', ' (by your estimate)') : t.est === 'time' ? tr(` (כולל הערכה של ${kc(t.extra)})`, ` (includes an estimate of ${kc(t.extra)})`) : ''}${pc ? ` · ${pc.c}/${pc.p}/${pc.f}%` : ''}</span>`); }
     h += `<button class="card dayitem" data-act="openDay" data-date="${iso}">
       <div class="row between"><span style="font-weight:700">${tr('יום ', '')}${P.weekdayName(iso)}, ${shortDate(iso)}</span><span class="small muted">${P.displayDate(iso)}</span></div>
       <div class="lines">${lines.join('')}</div></button>`;
@@ -1173,7 +1183,7 @@ function importHtml() {
     const pd = applyMerges(d);
     const gr = d.gymRaw ? window.Gym.parseWorkout(d.gymRaw) : null;
     const gt = gr ? window.Gym.workoutText({ minutes: gr.minutes, note: gr.note, ex: gr.exercises }) : '';
-    h += `<div class="importday">${esc(P.dayToText(d.date, Object.assign(pd, { waterMl: waterRawToMl(d.waterRaw), gymText: gt, gymTitle: d.gymTitle || '', weightKg: d.weightKg || null })))}</div>`;
+    h += `<div class="importday">${esc(P.dayToText(d.date, Object.assign(pd, { waterMl: waterRawToMl(d.waterRaw), gymText: gt, gymTitle: d.gymTitle || '', weightKg: d.weightKg || null, specialText: specialToText(specialFromText(d.specialRaw)) })))}</div>`;
   });
   if (r.days.length > IMP.showDays) h += `<button class="btn" data-act="impMore">${tr(`הצג עוד ${Math.min(20, r.days.length - IMP.showDays)} ימים`, `Show ${Math.min(20, r.days.length - IMP.showDays)} more days`)}</button>`;
   h += `</div><footer><button class="btn" data-act="impBack">${tr('עריכה', 'Edit')}</button><button class="btn primary big grow" data-act="impGo" ${r.days.length ? '' : 'disabled'}>${icon('check', 20)}${tr('ייבוא', 'Import')}</button></footer>`;
@@ -1261,6 +1271,8 @@ function doImport() {
     if (wml && (!drinksMl(day) || IMP.conflict === 'replace')) day.drinks = [{ t: null, ml: Math.round(wml) }];
     if ((d.gymRaw || d.gymTitle) && importGym(day, d.gymRaw, d.gymTitle, exists && IMP.conflict === 'replace' && IMP.mode !== 'day')) nGym++;
     if (d.weightKg && (weightOn(d.date) == null || IMP.conflict === 'replace')) setWeight(d.date, d.weightKg);
+    const isp = specialFromText(raw.specialRaw);
+    if (isp && (!daySpecial(day) || IMP.conflict === 'replace')) day.special = isp;
     nDays++;
   }
   save();
@@ -1383,6 +1395,7 @@ function mergeInto(cur, bak) {
     bd.forEach(x => { if (!keys.has(`${x.t}|${x.ml}`)) { c.drinks.push({ t: x.t || null, ml: +x.ml }); keys.add(`${x.t}|${x.ml}`); } });
     if (b.note && b.note !== c.note) c.note = c.note ? (c.note.includes(b.note) ? c.note : c.note + '\n' + b.note) : b.note;
     Object.keys(b.mealNotes || {}).forEach(m => { if (!c.mealNotes[m]) c.mealNotes[m] = b.mealNotes[m]; });
+    if (!daySpecial(c) && daySpecial(b)) c.special = daySpecial(b);
     mergeGym(c, b);
   }
   cur.nut = cur.nut || {};
@@ -1925,9 +1938,10 @@ document.addEventListener('submit', (e) => {
   if (e.target.dataset.form === 'gym') gymSubmit();
   if (e.target.dataset.form === 'weight') weightSubmit();
   if (e.target.dataset.form === 'hmetric') hlMetricSubmit();
+  if (e.target.dataset.form === 'special') specialSubmit();
   if (e.target.dataset.form === 'chat') { const t = e.target.querySelector('textarea'); aiSend(t ? t.value : AI.draft); }
 });
-Object.assign(ACT, AI_ACT, GYM_ACT, NUT_ACT, WT_ACT, CL_ACT, MKT_ACT, PLATE_ACT, HL_ACT, PG_ACT);
+Object.assign(ACT, AI_ACT, GYM_ACT, NUT_ACT, WT_ACT, CL_ACT, MKT_ACT, PLATE_ACT, HL_ACT, PG_ACT, SP_ACT);
 Object.assign(ON, AI_ON, GYM_ON, NUT_ON, WT_ON, CL_ON, MKT_ON, PLATE_ON, HL_ON, PG_ON);
 Object.assign(FILE_ON, MKT_FILE_ON, PLATE_FILE_ON, HL_FILE_ON, PG_FILE_ON);
 $('#datePicker').addEventListener('change', (e) => { if (e.target.value) setDate(e.target.value); });

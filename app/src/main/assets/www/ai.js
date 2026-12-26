@@ -187,6 +187,10 @@ For a gym workout they did (exercises, sets x reps, kg, minutes): <workout date=
 - For several days at once use dates="YYYY-MM-DD,YYYY-MM-DD,…" instead of date, e.g. <workout dates="2026-11-02,2026-11-05" mode="replace">לחיצת חזה 3x10 60 קג, מתח 3x8</workout>
 - "My gym days" / "all my workouts" means the days that already have a workout line in the diary below; list them in dates. If it is unclear which days or which exercises, ask first.
 When they tell you their body weight: <weight date="YYYY-MM-DD" kg="82.4"/>
+A special day (a hotel with friends, a birthday, a wedding, a trip: an event where listing every food makes no sense), when the user gives ONE calorie number of their own for it: <special date="YYYY-MM-DD" name="מלון עם חברים" kcal="3500"/>
+- Like this it is an estimate for the WHOLE day: that day then counts only this number, and foods logged on it are not counted. For an event that is only part of the day add the hours, from="19:00" to="23:00" (or mode="time" when no hours were said): the number is then ADDED to the food logged that day.
+- days="3" writes the same event on the days that follow too. A new <special> for a date replaces the one that is there; <special date="YYYY-MM-DD" mode="delete"/> removes it.
+- The number is the user's. Do not make one up: if they name the event without a number, ask what they estimate, or offer your own estimate and wait for a yes. A diary line "יום מיוחד" / "Special day" shows such a day: use its number as it is and do not ask what was eaten there.
 Dates in tags are always YYYY-MM-DD; dates="…" with a comma list works in every tag.
 
 CHANGING what is already in the diary — when the user corrects or removes something that is already logged (another amount, "it was a small piece", another food, "delete the pizza", "that was dinner, not lunch"):
@@ -228,7 +232,7 @@ function aiContents() {
 }
 
 /* ---------- tags the model writes ---------- */
-const TAG_RE = /<(remember)>([\s\S]*?)<\/remember>|<forget\s+id="([^"]+)"\s*\/?>(?:<\/forget>)?|<log\b([^>]*?)(?:\/>|>([\s\S]*?)<\/log>)|<water\s+([^>]*?)\/?>(?:<\/water>)?|<workout\b([^>]*?)(?:\/>|>([\s\S]*?)<\/workout>)|<weight\s+([^>]*?)\/?>(?:<\/weight>)?|<food\s+([^>]*?)\/?>(?:<\/food>)?|<swap\s+([^>]*?)\/?>(?:<\/swap>)?/g;
+const TAG_RE = /<(remember)>([\s\S]*?)<\/remember>|<forget\s+id="([^"]+)"\s*\/?>(?:<\/forget>)?|<log\b([^>]*?)(?:\/>|>([\s\S]*?)<\/log>)|<water\s+([^>]*?)\/?>(?:<\/water>)?|<workout\b([^>]*?)(?:\/>|>([\s\S]*?)<\/workout>)|<weight\s+([^>]*?)\/?>(?:<\/weight>)?|<food\s+([^>]*?)\/?>(?:<\/food>)?|<swap\s+([^>]*?)\/?>(?:<\/swap>)?|<special\s+([^>]*?)\/?>(?:<\/special>)?/g;
 function attrs(s) { const o = {}; String(s || '').replace(/(\w+)\s*=\s*["“”']([^"“”']*)["“”']/g, (m, k, v) => { o[k.toLowerCase()] = v; }); return o; }
 /** "2026-11-03", "3/11/2026", "03.11.26", "3/11" -> ISO date, or null. */
 function tagDate(v) {
@@ -253,7 +257,7 @@ function tagDates(a) {
 }
 function stripTags(text) {
   return text.replace(TAG_RE, '')
-    .replace(/<(remember|log|water|forget|workout|weight|food|swap)\b[^]*$/i, '') // a tag still streaming in
+    .replace(/<(remember|log|water|forget|workout|weight|food|swap|special)\b[^]*$/i, '') // a tag still streaming in
     .replace(/\n{3,}/g, '\n\n').trim();
 }
 /**
@@ -475,10 +479,32 @@ function applyTags(raw, msg) {
     } else if (m[11] != null && aiSet().allowLog) {
       const act = swapFood(attrs(m[11]));
       if (act) actions.push(act);
+    } else if (m[12] != null && aiSet().allowLog) {
+      const act = chatSpecial(attrs(m[12]));
+      if (act) actions.push(act);
     }
   }
   msg.actions = actions;
   return actions;
+}
+/**
+ * <special date name kcal [from to | mode="time"] [days]> puts an event with the user's own calorie estimate on a day
+ * (special.js); mode="delete" takes it off. One card and one undo for all the days it touched.
+ */
+function chatSpecial(a) {
+  const date = tagDate(a.date) || todayISO();
+  if (/^(delete|remove|clear)$/i.test(a.mode || '')) {
+    const prev = daySpecial(getDay(date, false));
+    if (!prev) return null;
+    setSpecial(date, null);
+    return { type: 'special', mode: 'delete', date, text: specialToText(prev), changes: [{ date, prev }] };
+  }
+  const sp = spClean({ name: a.name || a.title || '', kcal: a.kcal || a.calories || '', from: a.from, to: a.to, mode: /^(time|part|hours)$/i.test(a.mode || '') ? 'time' : (a.from || a.to) ? 'time' : 'day' });
+  if (!sp) return null;
+  const n = Math.max(1, Math.min(14, Math.round(+a.days) || 1));
+  const changes = [];
+  for (let i = 0; i < n; i++) { const iso = addDays(date, i); changes.push({ date: iso, prev: setSpecial(iso, sp) }); }
+  return { type: 'special', date, n, text: specialToText(sp), whole: sp.mode === 'day' && sp.kcal > 0, kcal: sp.kcal, changes };
 }
 function undoAction(msg, i) {
   const a = msg.actions[i]; if (!a || a.undone) return;
@@ -505,6 +531,7 @@ function undoAction(msg, i) {
     } else { const d = getDay(a.date, false); if (d && d.gym) { d.gym.ex = d.gym.ex.filter(x => !(a.ids || []).includes(x.id)); pruneGym(a.date); } }
   }
   else if (a.type === 'weight') setWeight(a.date, a.prev || 0);
+  else if (a.type === 'special') { for (const c of a.changes || []) setSpecial(c.date, c.prev); }
   else if (a.type === 'water') { const d = getDay(a.date, false); if (d && d.drinks) { const k = d.drinks.findIndex(x => x.ml === a.ml && x.t === a.t); if (k >= 0) d.drinks.splice(k, 1); cleanupDay(a.date); } }
   a.undone = true;
   save();
@@ -543,10 +570,12 @@ function actionCard(msg, i) {
     : a.type === 'food' ? (a.mode === 'reset' ? [`הערכים של ${a.name} חזרו לערכי האפליקציה (בכל הימים)`, `${a.name} is back to the app's own values (on all days)`]
       : [`הערכים של ${a.name} עודכנו בכל הימים. ${a.gk === 'piece' ? 'יחידה' : 'מנה'} של ${a.g} גרם: ${Math.round(a.k * a.g / 100)} קק״ל · חלבון ${perUnit(a.p, a.g)} · פחמימות ${perUnit(a.c, a.g)} · שומן ${perUnit(a.f, a.g)} (ל-100 גרם: ${Math.round(a.k * 10) / 10} קק״ל)`, `${a.name} now counts on all days as: one ${a.gk === 'piece' ? 'piece' : 'serving'} of ${a.g} g = ${Math.round(a.k * a.g / 100)} kcal · protein ${perUnit(a.p, a.g)} · carbs ${perUnit(a.c, a.g)} · fat ${perUnit(a.f, a.g)} (per 100 g: ${Math.round(a.k * 10) / 10} kcal)`])
     : a.type === 'workout' ? (a.mode === 'delete' ? [`נמחק האימון (${d})`, `Deleted the workout (${d})`] : a.mode === 'replace' ? [`עודכן האימון (${d}): ${a.text}`, `Workout updated (${d}): ${a.text}`] : [`נוסף לאימון (${d}): ${a.text}`, `Added to workout (${d}): ${a.text}`])
+    : a.type === 'special' ? (a.mode === 'delete' ? [`בוטל היום המיוחד (${d}): ${a.text}`, `The special day was removed (${d}): ${a.text}`]
+      : [`יום מיוחד (${d}${a.n > 1 ? ` ועוד ${a.n - 1} ימים` : ''}): ${a.text}${a.whole ? '. ביום הזה נספרת רק ההערכה' : a.kcal ? '. ההערכה מתווספת למה שנרשם' : ''}`, `Special day (${d}${a.n > 1 ? ` and ${a.n - 1} more ${a.n === 2 ? 'day' : 'days'}` : ''}): ${a.text}${a.whole ? '. This day counts only the estimate' : a.kcal ? '. The estimate is added to what is logged' : ''}`])
     : a.type === 'weight' ? (a.mode === 'delete' ? [`נמחק המשקל (${d}): ${a.prev} ק״ג`, `Deleted the weight (${d}): ${a.prev} kg`] : [`נרשם משקל (${d}): ${a.kg} ק״ג`, `Weight logged (${d}): ${a.kg} kg`])
     : a.mode === 'set' ? (a.ml ? [`המים של ${d} תוקנו ל-${fmtAmount(a.ml)}`, `Water for ${d} corrected to ${fmtAmount(a.ml)}`] : [`נמחקו המים של ${d}`, `Deleted the water of ${d}`])
     : [`נוספו ${fmtAmount(a.ml)} מים (${d})`, `Added ${fmtAmount(a.ml)} of water (${d})`];
-  const ic = { remember: 'brain', forget: 'brain', log: 'book', water: 'drop', workout: 'dumbbell', weight: 'scale', food: 'flame', swap: 'book' }[a.type];
+  const ic = { remember: 'brain', forget: 'brain', log: 'book', water: 'drop', workout: 'dumbbell', weight: 'scale', food: 'flame', swap: 'book', special: 'star' }[a.type];
   return `<div class="aact ${a.undone ? 'undone' : ''}">${icon(ic, 16)}<span class="grow">${a.type === 'workout' ? gymHtml(tr(label[0], label[1])) : esc(tr(label[0], label[1]))}</span>${a.undone ? `<span class="small">${tr('בוטל', 'Undone')}</span>` : `<button class="linkbtn" data-act="aiUndo" data-id="${msg.id}" data-i="${i}">${tr('ביטול', 'Undo')}</button>`}</div>`;
 }
 /** Many days changed the same way in one reply show as one card with one undo. */
@@ -556,7 +585,7 @@ function actionCards(m) {
   for (let i = 0; i < acts.length;) {
     let j = i + 1;
     const a = acts[i];
-    while (j < acts.length && acts[j].type === a.type && a.type !== 'remember' && a.type !== 'forget' && a.type !== 'food' && a.type !== 'swap' && !(a.type !== 'workout' && a.mode) && acts[j].text === a.text && acts[j].mode === a.mode && acts[j].meal === a.meal && acts[j].ml === a.ml && acts[j].kg === a.kg) j++;
+    while (j < acts.length && acts[j].type === a.type && a.type !== 'remember' && a.type !== 'forget' && a.type !== 'food' && a.type !== 'swap' && a.type !== 'special' && !(a.type !== 'workout' && a.mode) && acts[j].text === a.text && acts[j].mode === a.mode && acts[j].meal === a.meal && acts[j].ml === a.ml && acts[j].kg === a.kg) j++;
     if (j - i >= 3) { h += groupCard(m, i, j); i = j; } else { for (; i < j; i++) h += actionCard(m, i); }
   }
   return h;

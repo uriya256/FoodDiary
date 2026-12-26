@@ -224,6 +224,9 @@
   const MEAL_MAP_EN = { breakfast: 'breakfast', brunch: 'breakfast', lunch: 'lunch', dinner: 'dinner', supper: 'dinner', snack: 'snack', snacks: 'snack', dessert: 'snack' };
   const WATER_RE = /^(?:מים|water)\s*[:\-–]\s*(\d+(?:[.,]\d+)?)\s*([^\s\d]*)/i;
   const NOTES_RE = /^(?:הערות|notes?)\s*[:\-–]\s*(.*)$/i;
+  // "יום מיוחד: מלון עם חברים – הערכה 3,500 קק״ל, כל היום", "Special day: …" — an event with the user's own calorie
+  // estimate, read by special.js. Without this the event's name would be read as food ("מלון" is also a melon).
+  const SPECIAL_RE = /^(?:יום מיוחד|אירוע מיוחד|special day|special event)\s*[:\-–]\s*(.*)$/i;
   // "אימון: …", "אימון (חזה וכתפיים): …", "אימון רגליים: …", "Workout: …" — gym lines, read by gym.js
   // "משקל: 82.4", "שקילה 82.4 ק״ג", "Weight: 82.4kg"
   const WEIGHT_RE = /^(?:משקל|שקילה|נשקלתי|weight|weigh-in)\s*[:\-–]?\s*(\d{2,3}(?:[.,]\d{1,2})?)\s*(?:ק"ג|ק״ג|קג|קילו|kg)?\.?$/i;
@@ -281,6 +284,16 @@
       if (wm && day) { day.waterRaw = { n: parseFloat(wm[1].replace(',', '.')), unit: (wm[2] || '').replace(/[.,;]+$/, '') }; continue; }
       const nm = line.match(NOTES_RE);
       if (nm && day) { day.note = day.note ? day.note + '\n' + nm[1] : nm[1]; continue; }
+      const sm = line.match(SPECIAL_RE);
+      if (sm) {
+        if (!day) {
+          if (opts.defaultDate) newDay(opts.defaultDate);
+          else { warnings.push({ line, msg: 'meal_no_date' }); continue; }
+        }
+        day.specialRaw = sm[1].trim() || (LANG === 'en' ? 'Special day' : 'יום מיוחד');
+        meal = null;
+        continue;
+      }
       const wtm = line.match(WEIGHT_RE);
       if (wtm) {
         if (!day) {
@@ -442,6 +455,7 @@
   function dayToText(iso, day) {
     const en = LANG === 'en';
     const out = [`${displayDate(iso)} - ${en ? '' : 'יום '}${weekdayName(iso)}`];
+    if (day.specialText) out.push((en ? '• Special day: ' : '• יום מיוחד: ') + day.specialText);
     for (const k of MEALS) {
       const items = (day.meals && day.meals[k]) || [];
       if (!items.length && !(day.mealNotes && day.mealNotes[k])) continue;
