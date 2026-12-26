@@ -950,3 +950,15 @@ button.badge.sp-add svg { color: var(--special); }
 .cal button.sp::before, i.spdot { content: ''; width: 6px; height: 6px; background: var(--special); transform: rotate(45deg); border-radius: 1px; }
 .cal button.sp::before { position: absolute; top: 5px; inset-inline-end: 5px; }
 i.spdot { display: inline-block; }
+/* the debrief: questions answered with a tap, and the estimate they add up to */
+.field > .chips { margin-top: 0; }
+.sp-ask .chip { min-height: 44px; padding-inline: 14px; }
+.sheet footer.sp-foot { flex-wrap: wrap; }
+html.big .sheet footer.sp-foot .btn { flex-basis: 100%; }
+.sp-res { flex: 1 0 100%; text-align: center; }
+.sp-res b { font-size: 18px; }
+.sp-parts { line-height: 1.6; }
+.sp-from { display: inline-flex; align-items: center; gap: 4px; margin-top: -8px; }
+.sp-chat { min-height: 44px; align-self: flex-start; font-size: 13.5px; gap: 6px; text-align: start; }
+.btn.sp-go { min-height: 52px; background: var(--accent-soft); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+.btn.sp-go svg { color: currentColor; }
